@@ -20,7 +20,7 @@ if /I "%1"=="run" goto :boot
 rem ---------- Build ----------
 call %VCVARS% >nul
 if errorlevel 1 (
-    echo [AIOS] Could not initialise the Visual Studio environment.
+    echo [HyNIX] Could not initialise the Visual Studio environment.
     pause & exit /b 1
 )
 
@@ -28,11 +28,11 @@ cd /d %AIOS_ROOT%\edk2
 call edksetup.bat >nul 2>&1
 set PACKAGES_PATH=%AIOS_ROOT%\src
 
-echo [AIOS] Building...
+echo [HyNIX] Building...
 call build -p AIOSPkg\AIOSPkg.dsc -a X64 -t VS2026 -b DEBUG
 if errorlevel 1 (
     echo.
-    echo [AIOS] BUILD FAILED - scroll up for the error.
+    echo [HyNIX] BUILD FAILED - scroll up for the error.
     pause & exit /b 1
 )
 
@@ -40,11 +40,11 @@ rem ---------- Stage ----------
 if not exist "%BOOT_DIR%" mkdir "%BOOT_DIR%"
 copy /Y "%EFI_OUT%" "%BOOT_DIR%\BOOTX64.EFI" >nul
 if errorlevel 1 (
-    echo [AIOS] Could not copy %EFI_OUT%
+    echo [HyNIX] Could not copy %EFI_OUT%
     pause & exit /b 1
 )
 if exist "%HELLO_OUT%" copy /Y "%HELLO_OUT%" "%AIOS_ROOT%\USB\HELLO.EFI" >nul
-echo [AIOS] Staged BOOTX64.EFI
+echo [HyNIX] Staged BOOTX64.EFI
 
 :boot
 rem ---------- Boot ----------
@@ -53,7 +53,7 @@ if not exist "%AIOS_ROOT%\OVMF_VARS.fd" copy "%QEMU_DIR%\share\edk2-i386-vars.fd
 set "DOSDISK="
 if exist "%AIOS_ROOT%\dos.img" set "DOSDISK=-drive format=raw,file=%AIOS_ROOT%\dos.img"
 
-echo [AIOS] Booting in QEMU...
+echo [HyNIX] Booting in QEMU...
 "%QEMU_DIR%\qemu-system-x86_64.exe" ^
   -machine q35 -m 512M ^
   -drive if=pflash,format=raw,readonly=on,file="%QEMU_DIR%\share\edk2-x86_64-code.fd" ^

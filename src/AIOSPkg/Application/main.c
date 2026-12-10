@@ -1,5 +1,5 @@
 /*
- * AIOS 0.6.0 - a modern take on MS-DOS, running as a UEFI application.
+ * HyNIX 0.6.0 - a modern take on MS-DOS, running as a UEFI application.
  *
  * New in 0.6.0:
  *   - GUI: a desktop with windows, mouse, taskbar and start menu (type GUI).
@@ -620,7 +620,7 @@ BOOLEAN
 NeedVolume(VOID)
 {
   if (gVolCount == 0) {
-    Print(L"AIOS: No file system available.\r\n");
+    Print(L"HyNIX: No file system available.\r\n");
     return FALSE;
   }
   return TRUE;
@@ -757,7 +757,7 @@ VOID
 CmdVer(CHAR16 *Args)
 {
   UNREFERENCED_PARAMETER(Args);
-  Print(L"AIOS version %s\r\n", AIOS_VERSION);
+  Print(L"HyNIX version %s\r\n", AIOS_VERSION);
 }
 
 STATIC
@@ -786,7 +786,7 @@ CmdTime(CHAR16 *Args)
   UNREFERENCED_PARAMETER(Args);
 
   if (EFI_ERROR(gRT->GetTime(&Time, NULL))) {
-    Print(L"AIOS: Could not read system time.\r\n");
+    Print(L"HyNIX: Could not read system time.\r\n");
     return;
   }
 
@@ -807,7 +807,7 @@ CmdDate(CHAR16 *Args)
   UNREFERENCED_PARAMETER(Args);
 
   if (EFI_ERROR(gRT->GetTime(&Time, NULL))) {
-    Print(L"AIOS: Could not read system date.\r\n");
+    Print(L"HyNIX: Could not read system date.\r\n");
     return;
   }
 
@@ -907,7 +907,7 @@ CmdColor(CHAR16 *Args)
   Fg = HexDigit(Arg[1]);
 
   if (Bg > 7 || Fg > 0xF) {
-    Print(L"AIOS: Invalid color. Background must be 0-7, foreground 0-F.\r\n");
+    Print(L"HyNIX: Invalid color. Background must be 0-7, foreground 0-F.\r\n");
     return;
   }
 
@@ -934,7 +934,7 @@ CmdMem(CHAR16 *Args)
 
   Status = gBS->GetMemoryMap(&MapSize, NULL, &MapKey, &DescSize, &DescVer);
   if (Status != EFI_BUFFER_TOO_SMALL) {
-    Print(L"AIOS: Could not query memory map.\r\n");
+    Print(L"HyNIX: Could not query memory map.\r\n");
     return;
   }
 
@@ -942,14 +942,14 @@ CmdMem(CHAR16 *Args)
 
   Status = gBS->AllocatePool(EfiBootServicesData, MapSize, (VOID **)&Map);
   if (EFI_ERROR(Status)) {
-    Print(L"AIOS: Out of memory.\r\n");
+    Print(L"HyNIX: Out of memory.\r\n");
     return;
   }
 
   Status = gBS->GetMemoryMap(&MapSize, Map, &MapKey, &DescSize, &DescVer);
   if (EFI_ERROR(Status)) {
     gBS->FreePool(Map);
-    Print(L"AIOS: Could not read memory map.\r\n");
+    Print(L"HyNIX: Could not read memory map.\r\n");
     return;
   }
 
@@ -1275,7 +1275,7 @@ CmdCopy(CHAR16 *Args)
   }
 
   if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, 4096, &Buf))) {
-    Print(L"AIOS: Out of memory.\r\n");
+    Print(L"HyNIX: Out of memory.\r\n");
     In->Close(In);
     OutFile->Close(OutFile);
     return;
@@ -1461,7 +1461,7 @@ CmdRen(CHAR16 *Args)
   if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, NewSize, (VOID **)&NewInfo))) {
     gBS->FreePool(Info);
     File->Close(File);
-    Print(L"AIOS: Out of memory.\r\n");
+    Print(L"HyNIX: Out of memory.\r\n");
     return;
   }
 
@@ -1698,7 +1698,7 @@ TryRunProgram(CONST CHAR16 *Name, CHAR16 *Args)
       StrCatS(Alt, MAX_PATH, Foreign[I]);
     }
     if (FileExists(Alt)) {
-      Print(L"%s is a DOS/Windows program. AIOS can only run .EFI programs so far.\r\n", Alt);
+      Print(L"%s is a DOS/Windows program. HyNIX can only run .EFI programs so far.\r\n", Alt);
       return TRUE;
     }
   }
@@ -1757,9 +1757,9 @@ STATIC CONST COMMAND  gCommands[] = {
   { L"CLEAR",    CmdCls,      L"CLEAR, CLS, CLR",      L"Clear the screen"              },
   { L"CLS",      CmdCls,      NULL,                    NULL                             },
   { L"CLR",      CmdCls,      NULL,                    NULL                             },
-  { L"VER",      CmdVer,      L"VER, VERSION",         L"Show the AIOS version"         },
+  { L"VER",      CmdVer,      L"VER, VERSION",         L"Show the HyNIX version"         },
   { L"VERSION",  CmdVer,      NULL,                    NULL                             },
-  { L"ABOUT",    CmdAbout,    L"ABOUT",                L"About AIOS"                    },
+  { L"ABOUT",    CmdAbout,    L"ABOUT",                L"About HyNIX"                    },
   { L"ECHO",     CmdEcho,     L"ECHO <text>",          L"Print a message"               },
   { L"TIME",     CmdTime,     L"TIME",                 L"Show the system time"          },
   { L"DATE",     CmdDate,     L"DATE",                 L"Show the system date"          },
@@ -1806,7 +1806,7 @@ CmdHelp(CHAR16 *Args)
 
   UNREFERENCED_PARAMETER(Args);
 
-  Print(L"\r\nAvailable AIOS commands:\r\n");
+  Print(L"\r\nAvailable HyNIX commands:\r\n");
   for (I = 0; I < COMMAND_COUNT; I++) {
     if (gCommands[I].Usage != NULL) {
       Print(L"  %-22s %s\r\n", gCommands[I].Usage, gCommands[I].Help);
@@ -2314,7 +2314,7 @@ PrintPrompt(VOID)
 {
   Print(L"\r\n");
   SetColor(FgAttr(EFI_LIGHTGREEN));
-  Print(L"AIOS ");
+  Print(L"HyNIX ");
   SetColor(FgAttr(EFI_YELLOW));
   Print(L"%c:%s", (gVolCount > 0) ? DriveLetter(gCur) : L'?', gCwd);
   SetColor(FgAttr(EFI_LIGHTGREEN));
@@ -2333,7 +2333,7 @@ PrintBanner(VOID)
   Print(L"           Welcome to AIOS\r\n");
   Print(L"====================================\r\n");
   SetColor(gAttr);
-  Print(L"AIOS shell version %s\r\n", AIOS_VERSION);
+  Print(L"HyNIX shell version %s\r\n", AIOS_VERSION);
   Print(L"Type HELP to see available commands. Press Tab to complete.\r\n");
   Print(L"%u drive(s) found. Type VOL to list them, DISKS for physical disks.\r\n", (UINT32)gVolCount);
 
