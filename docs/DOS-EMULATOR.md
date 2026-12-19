@@ -1,6 +1,6 @@
 # DOS emulator guide
 
-AIOS contains a software PC (286-class CPU, BIOS, XMS memory) that boots real DOS disk images.
+HyNIX contains a software PC (286-class CPU, BIOS, XMS memory) that boots real DOS disk images.
 
 ## Run a DOS disk
 
@@ -23,11 +23,11 @@ DOS floppy.img #1 /A  floppy as A:, disk 1 as C:, boot the floppy
    ```
    qemu-img convert -O raw "C:\path\MSDOS.vmdk" C:\AIOS\dos.img
    ```
-3. `scripts\aios.bat` attaches `C:\AIOS\dos.img` as a second disk; in AIOS use `DISKS` then `DOS #1`.
+3. `aios.bat` attaches `C:\AIOS\dos.img` as a second disk; in HyNIX use `DISKS` then `DOS #1`.
 
 ## CONFIG.SYS advice
 
-AIOS provides the XMS driver and A20 line itself, and the CPU is a 286, so in `CONFIG.SYS`:
+HyNIX provides the XMS driver and A20 line itself, and the CPU is a 286, so in `CONFIG.SYS`:
 
 - remove (REM out) `DEVICE=...HIMEM.SYS` and `DEVICE=...EMM386.EXE`
 - change `DOS=HIGH,UMB` to `DOS=HIGH`

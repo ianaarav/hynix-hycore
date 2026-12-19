@@ -1,13 +1,17 @@
 //
 // =====================================================================
-//  AIOS desktop (GUI).  This file is #included from main.c.
+//  HyNIX desktop (GUI).  This file is #included from main.c.
 //
 //  Everything is drawn into a back buffer and sent to the screen with
 //  the UEFI Graphics Output Protocol (GOP).  The Terminal window runs
-//  the real AIOS shell: while the desktop is open, the shell's console
+//  the real HyCORE shell: while the desktop is open, the shell console
 //  output is redirected into a character grid that the window draws.
 //
-//  Keys:  F1 = start menu   F10 = back to the text shell
+//  Design: dark chrome, light content, one accent colour. The theme can
+//  be switched in Settings (dark/light, wallpaper, accent, clock).
+//
+//  Keys:  F1 = launcher   F2 = keyboard mouse   F3 = next window
+//         F4 = close window   F10 = back to the HyCORE shell
 // =====================================================================
 //
 
@@ -18,14 +22,106 @@
 #define VC_MAX_COLS   100
 #define VC_MAX_ROWS   40
 
-#define C_DESK   0x008080
-#define C_FACE   0xC0C0C0
-#define C_HI     0xFFFFFF
-#define C_SH     0x808080
-#define C_DK     0x404040
-#define C_BLACK  0x000000
-#define C_NAVY   0x000080
-#define C_WHITE  0xFFFFFF
+//
+// ---- theme and settings ----
+//
+typedef struct {
+  BOOLEAN  Dark;
+  INT32    Wall;
+  INT32    Accent;
+  BOOLEAN  Seconds;
+  BOOLEAN  Notif;
+  BOOLEAN  FastBoot;
+} HYSETTINGS;
+
+STATIC HYSETTINGS  gCfg = { TRUE, 0, 0, TRUE, TRUE, FALSE };
+STATIC BOOLEAN     gNetLink = FALSE;
+
+typedef struct {
+  UINT32  Desk0;
+  UINT32  Desk1;
+  UINT32  Desk2;
+  UINT32  Face;
+  UINT32  Surface;
+  UINT32  SurfaceAlt;
+  UINT32  Text;
+  UINT32  Dim;
+  UINT32  Border;
+  UINT32  Chrome0;
+  UINT32  Chrome1;
+  UINT32  ChromeText;
+  UINT32  ChromeDim;
+  UINT32  Accent;
+  UINT32  OnAccent;
+  UINT32  Menu;
+  UINT32  MenuHot;
+} THEME;
+
+STATIC THEME  gTheme;
+
+STATIC CONST UINT32   gAccents[4] = { 0x2FD3C0, 0x4A93FF, 0xA98BFA, 0xF0A24C };
+STATIC CONST CHAR16  *gAccentNames[4] = { L"Teal", L"Blue", L"Violet", L"Amber" };
+STATIC CONST CHAR16  *gWallNames[3] = { L"Aurora", L"Slate", L"Midnight" };
+
+STATIC
+VOID
+ApplyTheme(
+  VOID
+  )
+{
+  gTheme.Accent = gAccents[gCfg.Accent & 3];
+  gTheme.OnAccent = 0xFFFFFF;
+
+  if (gCfg.Dark) {
+    gTheme.Desk0 = 0x0A0E18;
+    gTheme.Desk1 = 0x141C2E;
+    gTheme.Desk2 = 0x080B12;
+    gTheme.Face = 0x1B2231;
+    gTheme.Surface = 0x141A26;
+    gTheme.SurfaceAlt = 0x273144;
+    gTheme.Text = 0xE7EDF8;
+    gTheme.Dim = 0x93A1BA;
+    gTheme.Border = 0x2E394E;
+    gTheme.Chrome0 = 0x0C111D;
+    gTheme.Chrome1 = 0x18202F;
+    gTheme.ChromeText = 0xEEF3FB;
+    gTheme.ChromeDim = 0x93A3BE;
+    gTheme.Menu = 0x111827;
+    gTheme.MenuHot = 0x212D44;
+  } else {
+    gTheme.Desk0 = 0xE7EEF8;
+    gTheme.Desk1 = 0xC5D7EF;
+    gTheme.Desk2 = 0xF2F7FD;
+    gTheme.Face = 0xF5F8FD;
+    gTheme.Surface = 0xFFFFFF;
+    gTheme.SurfaceAlt = 0xE4EDF9;
+    gTheme.Text = 0x1A2333;
+    gTheme.Dim = 0x5D6C85;
+    gTheme.Border = 0xC9D5E6;
+    gTheme.Chrome0 = 0x1B2334;
+    gTheme.Chrome1 = 0x2A3852;
+    gTheme.ChromeText = 0xF4F8FE;
+    gTheme.ChromeDim = 0xAEBFD8;
+    gTheme.Menu = 0xFFFFFF;
+    gTheme.MenuHot = 0xE2ECFA;
+  }
+}
+
+#define C_DESK    (gTheme.Desk0)
+#define C_FACE    (gTheme.Face)
+#define C_HI      0xFFFFFF
+#define C_SH      0x6A7891
+#define C_DK      0x2A3242
+#define C_BLACK   (gTheme.Text)
+#define C_NAVY    (gTheme.Accent)
+#define C_WHITE   0xFFFFFF
+#define C_TEXT    (gTheme.Text)
+#define C_DIM     (gTheme.Dim)
+#define C_SURF    (gTheme.Surface)
+#define C_BORDER  (gTheme.Border)
+#define C_CHROME  (gTheme.Chrome0)
+#define C_MENU    (gTheme.Menu)
+#define C_TERM    0x0A0C12
 
 //
 // 8x8 font for ASCII 32..126 (public-domain font8x8 layout, bit 0 = left pixel)
@@ -81,6 +177,11 @@ STATIC CONST UINT8  gFont[95][8] = {
   {0x6E,0x3B,0x00,0x00,0x00,0x00,0x00,0x00}
 };
 
+//
+// HyType font data (generated from DejaVu Sans Mono by tools/gen_font.py).
+//
+#include "hyfont.inc"
+
 STATIC CONST UINT32  gPal16[16] = {
   0x000000, 0x0000AA, 0x00AA00, 0x00AAAA, 0xAA0000, 0xAA00AA, 0xAA5500, 0xAAAAAA,
   0x555555, 0x5555FF, 0x55FF55, 0x55FFFF, 0xFF5555, 0xFF55FF, 0xFFFF55, 0xFFFFFF
@@ -118,7 +219,13 @@ typedef enum {
   W_FILES,
   W_NOTE,
   W_SYSINFO,
-  W_ABOUT
+  W_ABOUT,
+  W_CALC,
+  W_SETTINGS,
+  W_MONITOR,
+  W_BROWSER,
+  W_NET,
+  W_INSTALL
 } WTYPE;
 
 typedef struct {
@@ -128,12 +235,16 @@ typedef struct {
 } FENT;
 
 typedef struct {
-  UINTN   Vol;
-  CHAR16  Path[MAX_PATH];
-  FENT    *Ents;
-  UINTN   Count;
-  UINTN   Sel;
-  UINTN   Top;
+  UINTN    Vol;
+  CHAR16   Path[MAX_PATH];
+  FENT     *Ents;
+  UINTN    Count;
+  UINTN    Sel;
+  UINTN    Top;
+  CHAR16   Msg[52];        // status line text (empty = show the key hints)
+  BOOLEAN  Confirm;        // waiting for y/n before deleting
+  CHAR16   Prefix[8];      // type-ahead letters
+  UINTN    PrefixTick;
 } FILESDATA;
 
 typedef struct {
@@ -244,6 +355,7 @@ STATIC EFI_ABSOLUTE_POINTER_PROTOCOL *gAp[4];
 STATIC UINTN                         gApCount = 0;
 
 STATIC CHAR16                        gPending[MAX_PATH];
+STATIC CHAR16                        gBootUrl[MAX_PATH];
 STATIC BOOLEAN                       gTermDirty = FALSE;
 
 STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  gVcProto;
@@ -264,9 +376,35 @@ STATIC UINTN                            gSbHead = 0;
 STATIC UINTN                            gSbCount = 0;
 STATIC UINTN                            gSbOff = 0;
 
-STATIC CONST CHAR16  *gMenuItems[6] = {
-  L"Terminal", L"Files", L"Notepad", L"System Info", L"About AIOS", L"Exit to shell"
+//
+// Start-menu entries: a NULL label draws a separator line.
+//
+typedef struct {
+  CONST CHAR16  *Label;
+  INT32         Action;
+} MENUITEM;
+
+STATIC CONST MENUITEM  gMenu[] = {
+  { L"Terminal",       0 },
+  { L"Files",          1 },
+  { L"Notepad",        2 },
+  { L"Calculator",     3 },
+  { L"Browser",        7 },
+  { NULL,             -1 },
+  { L"Settings",       5 },
+  { L"System Monitor", 6 },
+  { L"Network",        8 },
+  { L"System Info",    4 },
+  { NULL,             -1 },
+  { L"Install HyNIX",  9 },
+  { L"About HyNIX",   10 },
+  { NULL,             -1 },
+  { L"Restart",       11 },
+  { L"Shut down",     12 },
+  { L"Exit to shell", 13 }
 };
+
+#define MENU_COUNT  (sizeof(gMenu) / sizeof(gMenu[0]))
 
 STATIC VOID  GuiPump(VOID);
 STATIC BOOLEAN  GuiKeyFilter(EFI_INPUT_KEY *Key);
@@ -374,48 +512,227 @@ Fill(INT32 X, INT32 Y, INT32 W, INT32 H, UINT32 Color)
   }
 }
 
+//
+// ---------------------------------------------------------------
+// HyType: subpixel text rendering with gamma blending
+// ---------------------------------------------------------------
+//
+// HyType draws each glyph with three horizontal samples per pixel: one
+// for the red, one for the green and one for the blue subpixel.  The
+// samples are blended in linear light with a 2.2 gamma curve, so text
+// edges look smooth and sharp on an LCD panel.
+//
+// The panel subpixel order is set here.  Change it to HYTYPE_ORDER_BGR
+// for a panel with blue, green, red from left to right.
+//
+#define HYTYPE_ORDER_RGB      0
+#define HYTYPE_ORDER_BGR      1
+#define HYTYPE_SUBPIXEL_ORDER HYTYPE_ORDER_RGB
+
+STATIC
+VOID
+HyTypeGlyph(
+  UINT32  *Pix,
+  INT32   Stride,
+  INT32   ClipX0,
+  INT32   ClipY0,
+  INT32   ClipX1,
+  INT32   ClipY1,
+  INT32   X,
+  INT32   Y,
+  CHAR16  Ch,
+  UINT32  Color,
+  INT32   FontScale,
+  INT32   Zoom
+  )
+{
+  CONST UINT8  *Rows;
+  INT32        CellW;
+  INT32        CellH;
+  INT32        SubW;
+  INT32        Gx;
+  INT32        Gy;
+  INT32        Zx;
+  INT32        Zy;
+  INT32        Px;
+  INT32        Py;
+  UINT8        FgLin[3];
+  UINT8        Cov[3];
+  UINT8        BgLin[3];
+  UINT32       Bg;
+  UINT32       Out;
+  UINTN        Index;
+
+  if (Ch < 32 || Ch > 126) {
+    Ch = L'?';
+  }
+  Index = (UINTN)(Ch - 32);
+
+  if (FontScale == 2) {
+    CellW = 16;
+    CellH = 20;
+    SubW = 48;
+    Rows = &gHyFont2[Index][0][0];
+  } else {
+    CellW = 8;
+    CellH = 10;
+    SubW = 24;
+    Rows = &gHyFont1[Index][0][0];
+  }
+
+  if (X + CellW * Zoom <= ClipX0 || X >= ClipX1 || Y + CellH * Zoom <= ClipY0 || Y >= ClipY1) {
+    return;
+  }
+
+  FgLin[0] = gHyGammaToLin[(Color >> 16) & 0xFF];
+  FgLin[1] = gHyGammaToLin[(Color >> 8) & 0xFF];
+  FgLin[2] = gHyGammaToLin[Color & 0xFF];
+
+  for (Gy = 0; Gy < CellH; Gy++) {
+    CONST UINT8  *Row = Rows + (UINTN)Gy * (UINTN)SubW;
+
+    for (Gx = 0; Gx < CellW; Gx++) {
+      UINT8  C0 = Row[Gx * 3 + 0];
+      UINT8  C1 = Row[Gx * 3 + 1];
+      UINT8  C2 = Row[Gx * 3 + 2];
+
+      if ((C0 | C1 | C2) == 0) {
+        continue;
+      }
+
+#if HYTYPE_SUBPIXEL_ORDER == HYTYPE_ORDER_BGR
+      Cov[0] = C2;
+      Cov[1] = C1;
+      Cov[2] = C0;
+#else
+      Cov[0] = C0;
+      Cov[1] = C1;
+      Cov[2] = C2;
+#endif
+
+      for (Zy = 0; Zy < Zoom; Zy++) {
+        Py = Y + Gy * Zoom + Zy;
+        if (Py < ClipY0 || Py >= ClipY1) {
+          continue;
+        }
+        for (Zx = 0; Zx < Zoom; Zx++) {
+          Px = X + Gx * Zoom + Zx;
+          if (Px < ClipX0 || Px >= ClipX1) {
+            continue;
+          }
+          Bg = Pix[(UINTN)Py * (UINTN)Stride + (UINTN)Px];
+          BgLin[0] = gHyGammaToLin[(Bg >> 16) & 0xFF];
+          BgLin[1] = gHyGammaToLin[(Bg >> 8) & 0xFF];
+          BgLin[2] = gHyGammaToLin[Bg & 0xFF];
+
+          Out = ((UINT32)gHyGammaFromLin[((UINT32)FgLin[0] * Cov[0] + (UINT32)BgLin[0] * (255 - Cov[0])) / 255] << 16) |
+                ((UINT32)gHyGammaFromLin[((UINT32)FgLin[1] * Cov[1] + (UINT32)BgLin[1] * (255 - Cov[1])) / 255] << 8) |
+                (UINT32)gHyGammaFromLin[((UINT32)FgLin[2] * Cov[2] + (UINT32)BgLin[2] * (255 - Cov[2])) / 255];
+
+          Pix[(UINTN)Py * (UINTN)Stride + (UINTN)Px] = Out;
+        }
+      }
+    }
+  }
+}
+
+STATIC
+INT32
+HyChord(INT32 Y, INT32 R2)
+{
+  INT32  X = 0;
+
+  while ((X + 1) * (X + 1) + Y * Y <= R2) {
+    X++;
+  }
+  return X;
+}
+
+//
+// The HyNIX logo mark: a ring with an open gap and a stylised H.
+// Drawn into any 32-bit pixel buffer, so the splash, desktop and About
+// window all show the same mark.
+//
+STATIC
+VOID
+HyLogoMark(
+  UINT32  *Pix,
+  INT32   Stride,
+  INT32   W,
+  INT32   H,
+  INT32   Cx,
+  INT32   Cy,
+  INT32   R,
+  UINT32  Accent,
+  UINT32  Ink
+  )
+{
+  INT32  T = Imax(2, R / 8);
+  INT32  Y;
+  INT32  X;
+  INT32  Outer;
+  INT32  Inner;
+  INT32  Dd;
+  INT32  Dp;
+  INT32  Bw;
+  INT32  Bh;
+  INT32  X1;
+  INT32  X2;
+
+  if (R < 4) {
+    return;
+  }
+
+  // Ring, with a gap at the upper right.
+  for (Y = -R; Y <= R; Y++) {
+    Outer = HyChord(Y, R * R);
+    Inner = HyChord(Y, (R - T) * (R - T));
+    for (X = -Outer; X <= Outer; X++) {
+      if (X >= -Inner && X <= Inner) {
+        continue;
+      }
+      Dd = X * 574 - Y * 819;
+      Dp = X * 819 + Y * 574;
+      if (Dd > 0 && (Dp < 0 ? -Dp : Dp) * 1000 < 325 * Dd) {
+        continue;
+      }
+      if (Cx + X >= 0 && Cx + X < W && Cy + Y >= 0 && Cy + Y < H) {
+        Pix[(UINTN)(Cy + Y) * (UINTN)Stride + (UINTN)(Cx + X)] = Accent;
+      }
+    }
+  }
+
+  // The H: two bars and an accent crossbar.
+  Bw = Imax(2, R / 7);
+  Bh = R;
+  X1 = Cx - R / 3;
+  X2 = Cx + R / 3 - Bw;
+  for (Y = Cy - Bh / 2; Y < Cy + Bh / 2; Y++) {
+    for (X = 0; X < Bw; X++) {
+      if (Y >= 0 && Y < H) {
+        if (X1 + X >= 0 && X1 + X < W) {
+          Pix[(UINTN)Y * (UINTN)Stride + (UINTN)(X1 + X)] = Ink;
+        }
+        if (X2 + X >= 0 && X2 + X < W) {
+          Pix[(UINTN)Y * (UINTN)Stride + (UINTN)(X2 + X)] = Ink;
+        }
+      }
+    }
+  }
+  for (Y = Cy - Bw / 2; Y < Cy + Bw / 2; Y++) {
+    for (X = X1; X < X2 + Bw; X++) {
+      if (X >= 0 && X < W && Y >= 0 && Y < H) {
+        Pix[(UINTN)Y * (UINTN)Stride + (UINTN)X] = Accent;
+      }
+    }
+  }
+}
+
 STATIC
 VOID
 DrawGlyph(INT32 X, INT32 Y, CHAR16 Ch, UINT32 Color)
 {
-  CONST UINT8  *G;
-  UINT8        Bits;
-  INT32        Gx;
-  INT32        Gy;
-  INT32        Sx;
-  INT32        Sy;
-  INT32        Px;
-  INT32        Py;
-
-  if (X + 8 * gS <= gClip.X0 || X >= gClip.X1 || Y + 8 * gS <= gClip.Y0 || Y >= gClip.Y1) {
-    return;
-  }
-
-  G = (Ch >= 32 && Ch <= 126) ? gFont[Ch - 32] : gFont['?' - 32];
-
-  for (Gy = 0; Gy < 8; Gy++) {
-    Bits = G[Gy];
-    if (Bits == 0) {
-      continue;
-    }
-    for (Sy = 0; Sy < gS; Sy++) {
-      Py = Y + Gy * gS + Sy;
-      if (Py < gClip.Y0 || Py >= gClip.Y1) {
-        continue;
-      }
-      for (Gx = 0; Gx < 8; Gx++) {
-        if (((Bits >> Gx) & 1) == 0) {
-          continue;
-        }
-        for (Sx = 0; Sx < gS; Sx++) {
-          Px = X + Gx * gS + Sx;
-          if (Px >= gClip.X0 && Px < gClip.X1) {
-            gScene[(UINTN)Py * (UINTN)gSW + (UINTN)Px] = Color;
-          }
-        }
-      }
-    }
-  }
+  HyTypeGlyph(gScene, gSW, gClip.X0, gClip.Y0, gClip.X1, gClip.Y1, X, Y, Ch, Color, gS, 1);
 }
 
 STATIC
@@ -437,6 +754,25 @@ DrawText(INT32 X, INT32 Y, CONST CHAR16 *S, UINT32 Color)
 }
 
 //
+// Draw text in a fixed width. Longer text ends in two dots, so labels
+// never look cut in the middle of a word.
+//
+STATIC
+VOID
+DrawTextEllipsis(INT32 X, INT32 Y, CONST CHAR16 *S, UINTN MaxChars, UINT32 Color)
+{
+  UINTN  Len = StrLen(S);
+
+  if (Len <= MaxChars || MaxChars < 4) {
+    DrawTextN(X, Y, S, MaxChars, Color);
+    return;
+  }
+
+  DrawTextN(X, Y, S, MaxChars - 2, Color);
+  DrawText(X + (INT32)(MaxChars - 2) * gCW, Y, L"..", Color);
+}
+
+//
 // Text vertically centred in a line of height gCH.
 //
 STATIC
@@ -446,27 +782,23 @@ TextY(INT32 LineTop)
   return LineTop + (gCH - 8 * gS) / 2;
 }
 
+//
+// Flat panel: one pixel border, solid face. This replaces the old
+// raised 3D bevel and gives every surface the same modern look.
+//
 STATIC
 VOID
 Bevel(INT32 X, INT32 Y, INT32 W, INT32 H, BOOLEAN Raised)
 {
-  UINT32  Tl = Raised ? C_HI : C_DK;
-  UINT32  Br = Raised ? C_DK : C_HI;
-
-  Fill(X, Y, W, H, C_FACE);
-  Fill(X, Y, W, gS, Tl);
-  Fill(X, Y, gS, H, Tl);
-  Fill(X, Y + H - gS, W, gS, Br);
-  Fill(X + W - gS, Y, gS, H, Br);
+  Fill(X, Y, W, H, C_BORDER);
+  Fill(X + gS, Y + gS, W - 2 * gS, H - 2 * gS, Raised ? C_FACE : gTheme.SurfaceAlt);
 }
 
 STATIC
 VOID
 Sunken(INT32 X, INT32 Y, INT32 W, INT32 H, UINT32 Inner)
 {
-  Fill(X, Y, W, H, C_HI);
-  Fill(X, Y, W, gS, C_SH);
-  Fill(X, Y, gS, H, C_SH);
+  Fill(X, Y, W, H, C_BORDER);
   Fill(X + gS, Y + gS, W - 2 * gS, H - 2 * gS, Inner);
 }
 
@@ -474,11 +806,14 @@ STATIC
 VOID
 Button(INT32 X, INT32 Y, INT32 W, INT32 H, CONST CHAR16 *Label, BOOLEAN Pressed)
 {
-  UINTN  Len = StrLen(Label);
-  INT32  Tx = X + (W - (INT32)Len * gCW) / 2;
+  UINTN   Len = StrLen(Label);
+  INT32   Tx = X + (W - (INT32)Len * gCW) / 2;
+  UINT32  Face = Pressed ? gTheme.Accent : gTheme.SurfaceAlt;
+  UINT32  Fg = Pressed ? C_WHITE : C_TEXT;
 
-  Bevel(X, Y, W, H, (BOOLEAN)!Pressed);
-  DrawText(Tx + (Pressed ? gS : 0), TextY(Y + (H - gCH) / 2) + (Pressed ? gS : 0), Label, C_BLACK);
+  Fill(X, Y, W, H, C_BORDER);
+  Fill(X + gS, Y + gS, W - 2 * gS, H - 2 * gS, Face);
+  DrawText(Tx, TextY(Y + (H - gCH) / 2), Label, Fg);
 }
 
 STATIC
@@ -868,6 +1203,8 @@ BringToFront(INT32 Slot)
   }
 }
 
+STATIC VOID BrowserFree(INT32 Slot);
+
 STATIC
 VOID
 CloseWin(INT32 Slot)
@@ -886,6 +1223,8 @@ CloseWin(INT32 Slot)
     }
   } else if (gWins[Slot].Type == W_TERM) {
     gAbortRead = TRUE;
+  } else if (gWins[Slot].Type == W_BROWSER) {
+    BrowserFree(Slot);
   }
 
   if (gWins[Slot].Data != NULL) {
@@ -960,7 +1299,19 @@ WinTitle(INT32 Slot, CHAR16 *Tmp, UINTN TmpBytes)
     case W_SYSINFO:
       return L"System Info";
     case W_ABOUT:
-      return L"About AIOS";
+      return L"About HyNIX";
+    case W_CALC:
+      return L"Calculator";
+    case W_SETTINGS:
+      return L"Settings";
+    case W_MONITOR:
+      return L"System Monitor";
+    case W_BROWSER:
+      return L"Browser";
+    case W_NET:
+      return L"Network";
+    case W_INSTALL:
+      return L"Install HyNIX";
     case W_NOTE:
       N = (NOTEDATA *)gWins[Slot].Data;
       UnicodeSPrint(Tmp, TmpBytes, L"Notepad - %c:%s%s", DriveLetter(N->Vol), N->Path, N->Dirty ? L" *" : L"");
@@ -977,7 +1328,7 @@ STATIC
 BOOLEAN
 HasMax(WTYPE T)
 {
-  return (BOOLEAN)(T == W_FILES || T == W_NOTE);
+  return (BOOLEAN)(T != W_TERM && T != W_ABOUT);
 }
 
 //
@@ -1010,8 +1361,8 @@ STATIC
 VOID
 DrawTitleBar(INT32 X, INT32 Y, INT32 W, INT32 H, BOOLEAN Focused)
 {
-  UINT32  C0 = Focused ? 0x000080 : 0x808080;
-  UINT32  C1 = Focused ? 0x1084D0 : 0xA8A8A8;
+  UINT32  C0 = Focused ? gTheme.Chrome1 : gTheme.Chrome0;
+  UINT32  C1 = Focused ? gTheme.Chrome0 : 0x0B0F18;
   INT32   Step = 4 * gS;
   INT32   N = (W + Step - 1) / Step;
   INT32   Den = (N > 1) ? N - 1 : 1;
@@ -1025,6 +1376,13 @@ DrawTitleBar(INT32 X, INT32 Y, INT32 W, INT32 H, BOOLEAN Focused)
     G = (((C0 >> 8) & 0xFF) * (UINT32)(Den - I) + ((C1 >> 8) & 0xFF) * (UINT32)I) / (UINT32)Den;
     B = ((C0 & 0xFF) * (UINT32)(Den - I) + (C1 & 0xFF) * (UINT32)I) / (UINT32)Den;
     Fill(X + I * Step, Y, Step, H, (R << 16) | (G << 8) | B);
+  }
+
+  //
+  // A thin accent line under the title bar marks the focused window.
+  //
+  if (Focused) {
+    Fill(X, Y + H - gS, W, gS, gTheme.Accent);
   }
 }
 
@@ -1049,7 +1407,7 @@ DrawTerm(INT32 Slot, CONST RECT *C, BOOLEAN Focused)
   UINTN   Back;
   UINTN   Idx;
 
-  Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_BLACK);
+  Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_TERM);
   UNREFERENCED_PARAMETER(Slot);
 
   for (R = 0; R < gVcRows; R++) {
@@ -1073,13 +1431,13 @@ DrawTerm(INT32 Slot, CONST RECT *C, BOOLEAN Focused)
       Fg = gPal16[At & 0x0F];
       Bg = gPal16[(At >> 4) & 0x07];
 
-      if (Bg != C_BLACK) {
+      if (Bg != C_TERM) {
         Fill(X, Y, gCW, gCH, Bg);
       }
 
       if (Focused && gVcCursor && gSbOff == 0 && R == gVcY && Col == gVcX) {
         Fill(X, Y, gCW, gCH, 0xAAAAAA);
-        DrawGlyph(X, TextY(Y), RowCh[Col], C_BLACK);
+        DrawGlyph(X, TextY(Y), RowCh[Col], C_TERM);
       } else if (RowCh[Col] > L' ') {
         DrawGlyph(X, TextY(Y), RowCh[Col], Fg);
       }
@@ -1255,7 +1613,7 @@ DrawFiles(INT32 Slot, CONST RECT *C)
   DrawTextN(C->X0 + 4 * gS, TextY(L.PathY + gS), Tmp, (UINTN)((C->X1 - C->X0) / gCW) - 1, C_BLACK);
 
   // List
-  Sunken(L.ListX, L.ListY, L.ListW, L.ListH, C_WHITE);
+  Sunken(L.ListX, L.ListY, L.ListW, L.ListH, C_SURF);
   for (I = 0; I < L.Rows; I++) {
     Idx = D->Top + (UINTN)I;
     if (Idx >= D->Count) {
@@ -1296,9 +1654,15 @@ DrawFiles(INT32 Slot, CONST RECT *C)
   Button(L.ScrollX, L.ListY + gS, 2 * gCW, gCH + gS, L"^", FALSE);
   Button(L.ScrollX, L.ListY + L.ListH - gCH - 2 * gS, 2 * gCW, gCH + gS, L"v", FALSE);
 
-  // Status
-  UnicodeSPrint(Tmp, sizeof(Tmp), L"%u item(s)  Enter=open Bksp=up F5=reload", (UINT32)D->Count);
-  DrawTextN(C->X0 + 4 * gS, TextY(L.StatY + gS), Tmp, (UINTN)((C->X1 - C->X0) / gCW) - 1, C_BLACK);
+  // Status: a message (delete prompt, "Created ...") or the key hints
+  if (D->Msg[0] != L'\0') {
+    DrawTextN(C->X0 + 4 * gS, TextY(L.StatY + gS), D->Msg,
+              (UINTN)((C->X1 - C->X0) / gCW) - 1, D->Confirm ? 0x800000 : C_NAVY);
+  } else {
+    UnicodeSPrint(Tmp, sizeof(Tmp), L"%u item(s)  Enter=open Del=delete F7=new folder F5=reload",
+                  (UINT32)D->Count);
+    DrawTextN(C->X0 + 4 * gS, TextY(L.StatY + gS), Tmp, (UINTN)((C->X1 - C->X0) / gCW) - 1, C_BLACK);
+  }
 }
 
 STATIC
@@ -1331,6 +1695,136 @@ ParentPath(CHAR16 *Path)
     Path[N - 1] = L'\0';
     if (Path[0] == L'\0') {
       StrCpyS(Path, MAX_PATH, L"\\");
+    }
+  }
+}
+
+//
+// Creates "New Folder", "New Folder 2", ... in the current directory.
+//
+STATIC
+VOID
+FilesNewFolder(FILESDATA *D, INT32 Slot, INT32 Rows)
+{
+  CHAR16             Name[40];
+  CHAR16             Full[MAX_PATH];
+  EFI_FILE_PROTOCOL  *F;
+  UINTN              N;
+  UINTN              I;
+
+  if (D->Vol >= gVolCount) {
+    return;
+  }
+
+  for (N = 1; N < 100; N++) {
+    if (N == 1) {
+      StrCpyS(Name, 40, L"New Folder");
+    } else {
+      UnicodeSPrint(Name, sizeof(Name), L"New Folder %u", (UINT32)N);
+    }
+
+    JoinPath(Full, D->Path, Name);
+    if (!EFI_ERROR(gVols[D->Vol].Root->Open(gVols[D->Vol].Root, &F, Full,
+                                          EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
+                                          EFI_FILE_DIRECTORY))) {
+      F->Close(F);
+      FilesLoad(D);
+      for (I = 0; I < D->Count; I++) {
+        if (SameText(D->Ents[I].Name, Name)) {
+          D->Sel = I;
+          break;
+        }
+      }
+      FilesEnsureVisible(D, Rows);
+      UnicodeSPrint(D->Msg, sizeof(D->Msg), L"Created %s", Name);
+      InvalClient(Slot);
+      return;
+    }
+  }
+
+  StrCpyS(D->Msg, 52, L"Could not create a folder here");
+  InvalClient(Slot);
+}
+
+STATIC
+VOID
+FilesDelete(FILESDATA *D, INT32 Slot, INT32 Rows)
+{
+  CHAR16             Full[MAX_PATH];
+  CHAR16             Name[48];
+  EFI_FILE_PROTOCOL  *F;
+  EFI_STATUS         Status;
+  UINTN              Old = D->Sel;
+
+  D->Confirm = FALSE;
+  D->Msg[0] = L'\0';
+
+  if (D->Vol >= gVolCount || D->Sel >= D->Count) {
+    return;
+  }
+  if (StrCmp(D->Ents[D->Sel].Name, L"..") == 0) {
+    return;
+  }
+
+  StrCpyS(Name, 48, D->Ents[D->Sel].Name);
+  JoinPath(Full, D->Path, Name);
+
+  Status = gVols[D->Vol].Root->Open(gVols[D->Vol].Root, &F, Full,
+                                    EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
+  if (EFI_ERROR(Status)) {
+    UnicodeSPrint(D->Msg, sizeof(D->Msg), L"Could not open %s", Name);
+    InvalClient(Slot);
+    return;
+  }
+
+  Status = F->Delete(F);
+  if (Status == EFI_WARN_DELETE_FAILURE || EFI_ERROR(Status)) {
+    F->Close(F);
+    UnicodeSPrint(D->Msg, sizeof(D->Msg), L"Could not delete %s (protected or not empty)", Name);
+  } else {
+    UnicodeSPrint(D->Msg, sizeof(D->Msg), L"Deleted %s", Name);
+  }
+
+  FilesLoad(D);
+  if (D->Count == 0) {
+    D->Sel = 0;
+  } else if (Old < D->Count) {
+    D->Sel = Old;
+  } else {
+    D->Sel = D->Count - 1;
+  }
+  FilesEnsureVisible(D, Rows);
+  InvalClient(Slot);
+}
+
+//
+// Jump to the next entry starting with the letters typed so far.
+//
+STATIC
+VOID
+FilesTypeAhead(FILESDATA *D, CHAR16 Ch)
+{
+  UINTN  Len;
+  UINTN  I;
+  UINTN  N;
+
+  if (D->Count == 0) {
+    return;
+  }
+
+  Len = ((gTicks - D->PrefixTick) < gTicksPerSec / 2) ? StrLen(D->Prefix) : 0;
+  if (Len + 1 >= sizeof(D->Prefix) / sizeof(D->Prefix[0])) {
+    Len = 0;
+  }
+  D->Prefix[Len++] = Ch;
+  D->Prefix[Len] = L'\0';
+  D->PrefixTick = gTicks;
+
+  for (I = 1; I <= D->Count; I++) {
+    N = (D->Sel + I) % D->Count;
+    if (PrefixMatch(D->Ents[N].Name, D->Prefix)) {
+      D->Sel = N;
+      return;
     }
   }
 }
@@ -1402,6 +1896,10 @@ FilesClick(INT32 Slot, CONST RECT *C, INT32 Px, INT32 Py, BOOLEAN Dbl)
 
   FilesLayout(C, &L);
 
+  // any click dismisses a pending delete prompt
+  D->Confirm = FALSE;
+  D->Msg[0] = L'\0';
+
   // toolbar
   if (Py >= L.TbY && Py < L.TbY + L.TbH) {
     for (I = 0; I < (INT32)gVolCount && I < 8; I++) {
@@ -1456,16 +1954,54 @@ FilesKey(INT32 Slot, CONST RECT *C, EFI_INPUT_KEY *Key)
 
   FilesLayout(C, &L);
 
+  if (D->Confirm) {
+    if (Key->UnicodeChar == L'y' || Key->UnicodeChar == L'Y') {
+      FilesDelete(D, Slot, L.Rows);
+    } else {
+      D->Confirm = FALSE;
+      D->Msg[0] = L'\0';
+      InvalClient(Slot);
+    }
+    return;
+  }
+
   if (Key->UnicodeChar == CHAR_CARRIAGE_RETURN) {
+    D->Msg[0] = L'\0';
     FilesOpenSelected(Slot);
     return;
   }
   if (Key->UnicodeChar == CHAR_BACKSPACE) {
+    D->Msg[0] = L'\0';
     ParentPath(D->Path);
     FilesLoad(D);
     InvalClient(Slot);
     return;
   }
+
+  if (Key->ScanCode == SCAN_DELETE) {
+    if (D->Sel < D->Count && StrCmp(D->Ents[D->Sel].Name, L"..") != 0) {
+      D->Confirm = TRUE;
+      UnicodeSPrint(D->Msg, sizeof(D->Msg), L"Delete %s?  Y = yes, any key = no", D->Ents[D->Sel].Name);
+      InvalClient(Slot);
+    }
+    return;
+  }
+
+  if (Key->ScanCode == SCAN_F7) {
+    FilesNewFolder(D, Slot, L.Rows);
+    return;
+  }
+
+  if (Key->UnicodeChar >= L'!' && Key->UnicodeChar <= L'~') {
+    D->Msg[0] = L'\0';
+    D->Confirm = FALSE;
+    FilesTypeAhead(D, Key->UnicodeChar);
+    FilesEnsureVisible(D, L.Rows);
+    InvalClient(Slot);
+    return;
+  }
+
+  D->Msg[0] = L'\0';
 
   switch (Key->ScanCode) {
     case SCAN_UP:
@@ -1656,7 +2192,7 @@ DrawNote(INT32 Slot, CONST RECT *C, BOOLEAN Focused)
   Button(C->X0 + 2 * gS, C->Y0 + gS, 6 * gCW, L.TbH - 2 * gS, L"Save", FALSE);
   DrawTextN(C->X0 + 6 * gCW + 6 * gS + gCW, TextY(C->Y0 + 2 * gS), N->Msg, 30, N->Dirty ? 0x800000 : 0x006000);
 
-  Sunken(C->X0 + gS, L.TextY - 2 * gS, C->X1 - C->X0 - 2 * gS, L.StatY - L.TextY + 2 * gS - gS, C_WHITE);
+  Sunken(C->X0 + gS, L.TextY - 2 * gS, C->X1 - C->X0 - 2 * gS, L.StatY - L.TextY + 2 * gS - gS, C_SURF);
 
   Pos = NLinePos(N, N->Top);
   for (Row = 0; Row < L.Rows; Row++) {
@@ -1676,7 +2212,7 @@ DrawNote(INT32 Slot, CONST RECT *C, BOOLEAN Focused)
   if (Focused && CurLine >= N->Top && CurLine < N->Top + (UINTN)L.Rows &&
       CurCol >= N->Left && CurCol < N->Left + (UINTN)L.Cols) {
     Fill(L.TextX + (INT32)(CurCol - N->Left) * gCW, L.TextY + (INT32)(CurLine - N->Top) * gCH,
-         Imax(2, gS), gCH, C_BLACK);
+         Imax(2, gS), gCH, C_TEXT);
   }
 
   UnicodeSPrint(Tmp, sizeof(Tmp), L"Ln %u, Col %u   %u chars   Ctrl+S = save",
@@ -2016,7 +2552,7 @@ DrawSysInfo(CONST RECT *C)
   Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_FACE);
   GuiMemTotals(&Free, &Total);
 
-  DrawText(X, TextY(Y), L"AIOS " AIOS_VERSION, C_NAVY);
+  DrawText(X, TextY(Y), L"HyNIX " HYNIX_VERSION L"   HyCORE " HYCORE_VERSION, C_NAVY);
   Y += gCH + 2 * gS;
 
   UnicodeSPrint(T, sizeof(T), L"Firmware:  %s", gST->FirmwareVendor);
@@ -2053,28 +2589,645 @@ DrawSysInfo(CONST RECT *C)
   }
 }
 
+//
+// Word-wrapped paragraph in the About window.
+//
+STATIC
+VOID
+DrawWrap(CONST CHAR16 *Text, INT32 X, INT32 *Y, UINTN Cols, UINT32 Color)
+{
+  CHAR16  Line[100];
+  UINTN   Len = 0;
+  UINTN   I = 0;
+  UINTN   K;
+  UINTN   WordLen;
+  UINTN   Start;
+
+  if (Cols > 98) {
+    Cols = 98;
+  }
+
+  while (Text[I] != L'\0') {
+    while (Text[I] == L' ') {
+      I++;
+    }
+    if (Text[I] == L'\0') {
+      break;
+    }
+
+    Start = I;
+    while (Text[I] != L'\0' && Text[I] != L' ') {
+      I++;
+    }
+    WordLen = I - Start;
+
+    if (Len > 0 && Len + 1 + WordLen > Cols) {
+      Line[Len] = L'\0';
+      DrawText(X, TextY(*Y), Line, Color);
+      *Y += gCH;
+      Len = 0;
+    }
+
+    if (Len > 0 && Len + 1 < Cols) {
+      Line[Len++] = L' ';
+    }
+    for (K = 0; K < WordLen && Len + 1 < Cols; K++) {
+      Line[Len++] = Text[Start + K];
+    }
+
+    if (Len + 1 >= Cols) {
+      Line[Len] = L'\0';
+      DrawText(X, TextY(*Y), Line, Color);
+      *Y += gCH;
+      Len = 0;
+    }
+  }
+
+  if (Len > 0) {
+    Line[Len] = L'\0';
+    DrawText(X, TextY(*Y), Line, Color);
+    *Y += gCH;
+  }
+  *Y += gS * 2;
+}
+
 STATIC
 VOID
 DrawAbout(CONST RECT *C)
 {
   INT32  Y = C->Y0 + 6 * gS;
   INT32  X = C->X0 + 8 * gS;
+  UINTN  Cols = (UINTN)((C->X1 - C->X0 - 16 * gS) / gCW) - 1;
 
   Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_FACE);
-  DrawText(X, TextY(Y), L"AIOS " AIOS_VERSION, C_NAVY);
-  Y += gCH * 2;
-  DrawText(X, TextY(Y), L"A modern take on MS-DOS.", C_BLACK);
+
+  HyLogoMark(gScene, gSW, gSW, gSH, C->X1 - 40 * gS, C->Y0 + 40 * gS, 24 * gS, gTheme.Accent, C_TEXT);
+
+  DrawText(X, TextY(Y), L"HyNIX " HYNIX_VERSION, gTheme.Accent);
   Y += gCH;
-  DrawText(X, TextY(Y), L"Runs as a UEFI application.", C_BLACK);
+  DrawText(X, TextY(Y), L"HyCORE shell " HYCORE_VERSION, C_TEXT);
+  Y += gCH + 2 * gS;
+  DrawText(X, TextY(Y), L"The HyperTract operating system.", C_TEXT);
+  Y += gCH;
+  DrawText(X, TextY(Y), L"Formerly known as AIOS.", C_DIM);
   Y += gCH * 2;
-  DrawText(X, TextY(Y), L"F1 = start menu   F10 = exit", C_BLACK);
+
+  DrawWrap(L"Copyright (C) 2026 HyperTract. All rights reserved.", X, &Y, Cols, C_TEXT);
+  DrawWrap(
+    L"HyNIX is a software product developed by HyperTract. The HyNIX name, branding, "
+    L"interface and associated original materials are the property of HyperTract, "
+    L"except for third-party components, which remain subject to their respective licenses.",
+    X, &Y, Cols, C_BLACK);
+  DrawWrap(L"HyperTract(TM) is a trademark of HyperTract. All rights reserved.", X, &Y, Cols, C_BLACK);
+  DrawWrap(L"(C) 2026 HyperTract. All rights reserved.", X, &Y, Cols, C_DIM);
+
+  DrawText(X, TextY(Y), L"F1 launcher   F3 next   F4 close   F10 shell", C_DIM);
 }
 
 //
 // ---------------------------------------------------------------
-// Window drawing, taskbar, start menu
+// App: Calculator
+//
+// Values are kept as integers scaled by 100 (two decimal places), so
+// the arithmetic stays exact and no floating point is needed.
 // ---------------------------------------------------------------
 //
+#define CALC_MAX_ENTRY  14
+#define CALC_SCALE      100
+#define CALC_LIMIT      9999999999LL     // 99,999,999.99
+
+typedef struct {
+  CHAR16   Entry[CALC_MAX_ENTRY + 1];
+  INT64    Acc;
+  CHAR16   Op;
+  BOOLEAN  Typing;            // Entry is being typed (next digit starts fresh if not)
+  BOOLEAN  Error;
+} CALCDATA;
+
+typedef struct {
+  INT32  Dx;
+  INT32  Dy;
+  INT32  Dw;
+  INT32  Dh;
+  INT32  Gx;
+  INT32  Gy;
+  INT32  Bw;
+  INT32  Bh;
+  INT32  Gap;
+} CALCLAY;
+
+STATIC CONST CHAR16 *CONST  gCalcKeys[5][4] = {
+  { L"C",  L"CE", L"Del", L"/" },
+  { L"7",  L"8",  L"9",   L"*" },
+  { L"4",  L"5",  L"6",   L"-" },
+  { L"1",  L"2",  L"3",   L"+" },
+  { L"0",  L".",  L"+/-", L"=" }
+};
+
+STATIC
+VOID
+CalcLayout(CONST RECT *C, CALCLAY *L)
+{
+  INT32  W = C->X1 - C->X0;
+  INT32  H = C->Y1 - C->Y0;
+  INT32  M = 4 * gS;
+
+  L->Gap = 3 * gS;
+  L->Dx = C->X0 + M;
+  L->Dy = C->Y0 + M;
+  L->Dw = Imax(8 * gCW, W - 2 * M);
+  L->Dh = 4 * gCH;
+  L->Gx = L->Dx;
+  L->Gy = L->Dy + L->Dh + L->Gap;
+  L->Bw = Imax(4 * gCW, (L->Dw - 3 * L->Gap) / 4);
+  L->Bh = Imax(gCH, (H - 2 * M - L->Dh - L->Gap - 4 * L->Gap) / 5);
+}
+
+//
+// Fixed-point value -> text, with trailing zeros trimmed.
+//
+STATIC
+VOID
+CalcFormat(INT64 Value, CHAR16 *Out, UINTN OutChars)
+{
+  CHAR16   Digits[24];
+  CHAR16   Tmp[40];
+  UINTN    N = 0;
+  UINTN    O = 0;
+  BOOLEAN  Neg = (BOOLEAN)(Value < 0);
+  UINT64   Abs = Neg ? (UINT64)(-Value) : (UINT64)Value;
+  UINT64   Whole = Abs / CALC_SCALE;
+  UINT32   Frac = (UINT32)(Abs % CALC_SCALE);
+
+  do {
+    Digits[N++] = (CHAR16)(L'0' + (CHAR16)(Whole % 10));
+    Whole /= 10;
+  } while (Whole != 0 && N < sizeof(Digits) / sizeof(Digits[0]));
+
+  if (Neg) {
+    Tmp[O++] = L'-';
+  }
+  while (N > 0) {
+    Tmp[O++] = Digits[--N];
+  }
+  if (Frac != 0) {
+    Tmp[O++] = L'.';
+    Tmp[O++] = (CHAR16)(L'0' + (Frac / 10));
+    if ((Frac % 10) != 0) {
+      Tmp[O++] = (CHAR16)(L'0' + (Frac % 10));
+    }
+  }
+  Tmp[O] = L'\0';
+
+  StrCpyS(Out, OutChars, Tmp);
+}
+
+STATIC
+INT64
+CalcParse(CONST CHAR16 *S)
+{
+  INT64    V = 0;
+  UINTN    Frac = 0;
+  BOOLEAN  Neg = FALSE;
+  BOOLEAN  Dot = FALSE;
+
+  if (*S == L'-') {
+    Neg = TRUE;
+    S++;
+  }
+
+  for (; *S != L'\0'; S++) {
+    if (*S == L'.') {
+      Dot = TRUE;
+      continue;
+    }
+    if (*S < L'0' || *S > L'9') {
+      continue;
+    }
+    if (Dot) {
+      if (Frac < 2) {
+        V = V * 10 + (INT64)(*S - L'0');
+        Frac++;
+      }
+    } else if (V < 1000000000000LL) {
+      V = V * 10 + (INT64)(*S - L'0');
+    }
+  }
+
+  while (Frac < 2) {
+    V *= 10;
+    Frac++;
+  }
+
+  return Neg ? -V : V;
+}
+
+STATIC
+BOOLEAN
+CalcApply(INT64 A, INT64 B, CHAR16 Op, INT64 *Out)
+{
+  INT64  R;
+  INT64  AbsA;
+  INT64  AbsB;
+
+  switch (Op) {
+    case L'+':
+    case L'-':
+      R = (Op == L'+') ? (A + B) : (A - B);
+      // Overflow: both operands had the same sign but the result flipped.
+      if (Op == L'+' && ((A > 0 && B > 0 && R < 0) || (A < 0 && B < 0 && R > 0))) {
+        return FALSE;
+      }
+      if (Op == L'-' && ((A > 0 && B < 0 && R < 0) || (A < 0 && B > 0 && R > 0))) {
+        return FALSE;
+      }
+      break;
+    case L'*':
+      AbsA = (A < 0) ? -A : A;
+      AbsB = (B < 0) ? -B : B;
+      if (AbsA != 0 && AbsB > MAX_INT64 / AbsA) {
+        return FALSE;
+      }
+      R = (A * B) / CALC_SCALE;
+      break;
+    case L'/':
+      if (B == 0) {
+        return FALSE;
+      }
+      AbsA = (A < 0) ? -A : A;
+      if (AbsA > MAX_INT64 / CALC_SCALE) {
+        return FALSE;
+      }
+      R = (A * CALC_SCALE) / B;
+      break;
+    default:
+      *Out = B;
+      return TRUE;
+  }
+
+  if (R > CALC_LIMIT || R < -CALC_LIMIT) {
+    return FALSE;
+  }
+
+  *Out = R;
+  return TRUE;
+}
+
+STATIC
+VOID
+CalcReset(CALCDATA *D)
+{
+  D->Acc = 0;
+  D->Op = 0;
+  D->Typing = FALSE;
+  D->Error = FALSE;
+  StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, L"0");
+}
+
+STATIC
+VOID
+CalcError(CALCDATA *D)
+{
+  D->Error = TRUE;
+  D->Op = 0;
+  D->Typing = FALSE;
+  StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, L"Error");
+}
+
+STATIC
+VOID
+CalcDigit(CALCDATA *D, CHAR16 Digit)
+{
+  UINTN  Len;
+
+  if (D->Error) {
+    CalcReset(D);
+  }
+  if (!D->Typing) {
+    D->Entry[0] = L'\0';
+    D->Typing = TRUE;
+  }
+
+  Len = StrLen(D->Entry);
+  if (Len >= CALC_MAX_ENTRY) {
+    return;
+  }
+  if (Len == 0) {
+    D->Entry[0] = Digit;
+    D->Entry[1] = L'\0';
+    return;
+  }
+  if (Len == 1 && D->Entry[0] == L'0') {          // replace a leading zero
+    D->Entry[0] = Digit;
+    return;
+  }
+  if (Len == 2 && D->Entry[0] == L'-' && D->Entry[1] == L'0') {
+    D->Entry[1] = Digit;
+    return;
+  }
+
+  D->Entry[Len] = Digit;
+  D->Entry[Len + 1] = L'\0';
+}
+
+STATIC
+VOID
+CalcDot(CALCDATA *D)
+{
+  UINTN  Len;
+
+  if (D->Error) {
+    CalcReset(D);
+  }
+  if (!D->Typing) {
+    StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, L"0.");
+    D->Typing = TRUE;
+    return;
+  }
+
+  for (Len = 0; D->Entry[Len] != L'\0'; Len++) {
+    if (D->Entry[Len] == L'.') {
+      return;
+    }
+  }
+  if (Len + 1 >= CALC_MAX_ENTRY) {
+    return;
+  }
+  D->Entry[Len] = L'.';
+  D->Entry[Len + 1] = L'\0';
+}
+
+STATIC
+VOID
+CalcBack(CALCDATA *D)
+{
+  UINTN  Len;
+
+  if (D->Error) {
+    CalcReset(D);
+    return;
+  }
+  if (!D->Typing) {
+    return;
+  }
+
+  Len = StrLen(D->Entry);
+  if (Len > 1) {
+    D->Entry[Len - 1] = L'\0';
+  }
+  if (StrLen(D->Entry) == 0 || StrCmp(D->Entry, L"-") == 0) {
+    StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, L"0");
+    D->Typing = FALSE;
+  }
+}
+
+STATIC
+VOID
+CalcSign(CALCDATA *D)
+{
+  CHAR16  Tmp[CALC_MAX_ENTRY + 2];
+
+  if (D->Error) {
+    CalcReset(D);
+    return;
+  }
+  if (!D->Typing) {
+    StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, L"0");
+    D->Typing = TRUE;
+  }
+
+  if (D->Entry[0] == L'-') {
+    StrCpyS(Tmp, CALC_MAX_ENTRY + 2, D->Entry + 1);
+    StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, Tmp);
+  } else {
+    Tmp[0] = L'-';
+    StrCpyS(Tmp + 1, CALC_MAX_ENTRY + 1, D->Entry);
+    StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, Tmp);
+  }
+}
+
+STATIC
+VOID
+CalcOperator(CALCDATA *D, CHAR16 Op)
+{
+  INT64  V;
+  INT64  R;
+
+  if (D->Error) {
+    return;
+  }
+
+  V = CalcParse(D->Entry);
+  if (D->Typing) {
+    if (D->Op != 0) {
+      if (!CalcApply(D->Acc, V, D->Op, &R)) {
+        CalcError(D);
+        return;
+      }
+      D->Acc = R;
+    } else {
+      D->Acc = V;
+    }
+    D->Typing = FALSE;
+  }
+
+  D->Op = Op;
+  CalcFormat(D->Acc, D->Entry, CALC_MAX_ENTRY + 1);
+}
+
+STATIC
+VOID
+CalcEquals(CALCDATA *D)
+{
+  INT64  V;
+  INT64  R;
+
+  if (D->Error) {
+    return;
+  }
+
+  V = CalcParse(D->Entry);
+  if (D->Op != 0) {
+    if (!CalcApply(D->Acc, V, D->Op, &R)) {
+      CalcError(D);
+      return;
+    }
+    D->Acc = R;
+    D->Op = 0;
+  } else {
+    D->Acc = V;
+  }
+
+  D->Typing = FALSE;
+  CalcFormat(D->Acc, D->Entry, CALC_MAX_ENTRY + 1);
+}
+
+STATIC
+VOID
+CalcLabel(CALCDATA *D, CONST CHAR16 *Label)
+{
+  if (Label[1] != L'\0') {
+    if (StrCmp(Label, L"CE") == 0) {
+      D->Error = FALSE;
+      D->Typing = FALSE;
+      StrCpyS(D->Entry, CALC_MAX_ENTRY + 1, L"0");
+    } else if (StrCmp(Label, L"Del") == 0) {
+      CalcBack(D);
+    } else if (StrCmp(Label, L"+/-") == 0) {
+      CalcSign(D);
+    }
+    return;
+  }
+
+  if (Label[0] >= L'0' && Label[0] <= L'9') {
+    CalcDigit(D, Label[0]);
+  } else if (Label[0] == L'.') {
+    CalcDot(D);
+  } else if (Label[0] == L'C') {
+    CalcReset(D);
+  } else if (Label[0] == L'=') {
+    CalcEquals(D);
+  } else {
+    CalcOperator(D, Label[0]);
+  }
+}
+
+STATIC
+VOID
+DrawCalc(INT32 Slot, CONST RECT *C, BOOLEAN Focused)
+{
+  CALCDATA  *D = (CALCDATA *)gWins[Slot].Data;
+  CALCLAY   L;
+  INT32     R;
+  INT32     K;
+  INT32     X;
+  INT32     Y;
+  CHAR16    Tmp[48];
+  CHAR16    Pending[64];
+  UINTN     Len;
+
+  Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_FACE);
+  CalcLayout(C, &L);
+
+  Sunken(L.Dx, L.Dy, L.Dw, L.Dh, Focused ? 0xE8F4E8 : 0xE4E4E4);
+
+  if (D->Error) {
+    DrawText(L.Dx + 4 * gS, TextY(L.Dy + gS), L"Error - press C", 0x800000);
+  } else if (D->Op != 0) {
+    CalcFormat(D->Acc, Tmp, sizeof(Tmp) / sizeof(Tmp[0]));
+    UnicodeSPrint(Pending, sizeof(Pending), L"%s %c", Tmp, D->Op);
+    DrawText(L.Dx + 4 * gS, TextY(L.Dy + gS), Pending, C_DK);
+  }
+
+  Len = StrLen(D->Entry);
+  X = L.Dx + L.Dw - 4 * gS - (INT32)Len * gCW;
+  DrawTextN(X, TextY(L.Dy + 2 * gCH), D->Entry, 20, D->Error ? 0x800000 : C_BLACK);
+
+  for (R = 0; R < 5; R++) {
+    for (K = 0; K < 4; K++) {
+      X = L.Gx + K * (L.Bw + L.Gap);
+      Y = L.Gy + R * (L.Bh + L.Gap);
+      Button(X, Y, L.Bw, L.Bh, gCalcKeys[R][K], FALSE);
+    }
+  }
+}
+
+STATIC
+VOID
+CalcClick(INT32 Slot, CONST RECT *C, INT32 Px, INT32 Py)
+{
+  CALCDATA  *D = (CALCDATA *)gWins[Slot].Data;
+  CALCLAY   L;
+  INT32     R;
+  INT32     K;
+  INT32     X;
+  INT32     Y;
+
+  CalcLayout(C, &L);
+
+  for (R = 0; R < 5; R++) {
+    for (K = 0; K < 4; K++) {
+      X = L.Gx + K * (L.Bw + L.Gap);
+      Y = L.Gy + R * (L.Bh + L.Gap);
+      if (Px >= X && Px < X + L.Bw && Py >= Y && Py < Y + L.Bh) {
+        CalcLabel(D, gCalcKeys[R][K]);
+        InvalClient(Slot);
+        return;
+      }
+    }
+  }
+}
+
+STATIC
+VOID
+CalcKey(INT32 Slot, CONST RECT *C, EFI_INPUT_KEY *Key)
+{
+  CALCDATA  *D = (CALCDATA *)gWins[Slot].Data;
+  CHAR16    Ch = Key->UnicodeChar;
+
+  UNREFERENCED_PARAMETER(C);
+
+  if (D->Error && Ch != L'c' && Ch != L'C' && Key->ScanCode != SCAN_ESC) {
+    return;
+  }
+
+  if (Ch >= L'0' && Ch <= L'9') {
+    CalcDigit(D, Ch);
+  } else if (Ch == L'.') {
+    CalcDot(D);
+  } else if (Ch == L'+' || Ch == L'-' || Ch == L'*' || Ch == L'/') {
+    CalcOperator(D, Ch);
+  } else if (Ch == L'=' || Ch == CHAR_CARRIAGE_RETURN) {
+    CalcEquals(D);
+  } else if (Ch == L'c' || Ch == L'C' || Ch == 0x03 || Key->ScanCode == SCAN_ESC) {
+    CalcReset(D);
+  } else if (Ch == CHAR_BACKSPACE || Key->ScanCode == SCAN_DELETE) {
+    CalcBack(D);
+  } else if (Ch == L'x' || Ch == L'X') {
+    CalcOperator(D, L'*');
+  } else {
+    return;
+  }
+
+  InvalClient(Slot);
+}
+
+STATIC
+INT32
+OpenCalc(VOID)
+{
+  CALCDATA  *D;
+  INT32     Slot;
+
+  Slot = FindWin(W_CALC);
+  if (Slot >= 0) {
+    BringToFront(Slot);
+    return Slot;
+  }
+
+  if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, sizeof(CALCDATA), (VOID **)&D))) {
+    return -1;
+  }
+  ZeroMem(D, sizeof(*D));
+  CalcReset(D);
+
+  Slot = NewWin(W_CALC, 34 * gCW, 21 * gCH, D);
+  if (Slot < 0) {
+    gBS->FreePool(D);
+  }
+  return Slot;
+}
+
+//
+// ---------------------------------------------------------------
+// Window drawing, taskbar, launcher
+// ---------------------------------------------------------------
+//
+// Defined further down with the pointer code; Settings toggles it.
+STATIC VOID Ps2MouseInit(VOID);
+
+#include "apps.inc"
+
 STATIC
 VOID
 DrawWindow(INT32 Slot, BOOLEAN Focused)
@@ -2091,13 +3244,19 @@ DrawWindow(INT32 Slot, BOOLEAN Focused)
   }
 
   ClipTo(R.X0, R.Y0, R.X1, R.Y1);
-  Bevel(R.X0, R.Y0, R.X1 - R.X0, R.Y1 - R.Y0, TRUE);
+
+  // A soft drop shadow makes the focused window stand out on the desktop.
+  if (Focused) {
+    Fill(R.X0 + 3 * gS, R.Y0 + 3 * gS, R.X1 - R.X0, R.Y1 - R.Y0, 0x05070C);
+  }
+  Fill(R.X0, R.Y0, R.X1 - R.X0, R.Y1 - R.Y0, Focused ? 0x3A4761 : C_BORDER);
+  Fill(R.X0 + gS, R.Y0 + gS, R.X1 - R.X0 - 2 * gS, R.Y1 - R.Y0 - 2 * gS, C_FACE);
 
   // title bar
   DrawTitleBar(R.X0 + gB, R.Y0 + gB, R.X1 - R.X0 - 2 * gB, gTH, Focused);
   Title = WinTitle(Slot, Tmp, sizeof(Tmp));
-  DrawTextN(R.X0 + gB + 3 * gS, TextY(R.Y0 + gB + (gTH - gCH) / 2), Title,
-            (UINTN)((R.X1 - R.X0 - 2 * gB - 3 * (gTH)) / gCW), C_WHITE);
+  DrawTextN(R.X0 + gB + 4 * gS, TextY(R.Y0 + gB + (gTH - gCH) / 2), Title,
+            (UINTN)((R.X1 - R.X0 - 2 * gB - 3 * (gTH)) / gCW), Focused ? gTheme.ChromeText : gTheme.ChromeDim);
 
   TitleBtn(Slot, 0, &B);
   Button(B.X0, B.Y0, B.X1 - B.X0, B.Y1 - B.Y0, L"x", FALSE);
@@ -2128,6 +3287,24 @@ DrawWindow(INT32 Slot, BOOLEAN Focused)
     case W_ABOUT:
       DrawAbout(&C);
       break;
+    case W_CALC:
+      DrawCalc(Slot, &C, Focused);
+      break;
+    case W_SETTINGS:
+      DrawSettings(Slot, &C);
+      break;
+    case W_MONITOR:
+      DrawMonitor(Slot, &C);
+      break;
+    case W_BROWSER:
+      DrawBrowser(Slot, &C, Focused);
+      break;
+    case W_NET:
+      DrawNet(Slot, &C);
+      break;
+    case W_INSTALL:
+      DrawInstall(Slot, &C);
+      break;
     default:
       break;
   }
@@ -2137,24 +3314,146 @@ STATIC
 INT32
 TaskBtnWidth(VOID)
 {
-  INT32  Avail = gSW - (8 * gCW + 6 * gS) - (10 * gCW + 6 * gS);
-  INT32  W = 14 * gCW;
+  INT32  Avail = gSW - (13 * gCW + 10 * gS) - (26 * gCW + 14 * gS);
+  INT32  W = 15 * gCW;
 
   if (gWinCount > 0 && Avail / (INT32)gWinCount < W) {
     W = Avail / (INT32)gWinCount;
   }
-  return Imax(W, 4 * gCW);
+  return Imax(W, 5 * gCW);
+}
+
+STATIC INT32 TaskClockW(VOID) { return (gCfg.Seconds ? 10 : 7) * gCW; }
+STATIC INT32 TaskBellX(VOID)  { return gSW - TaskClockW() - 9 * gCW - 8 * gS; }
+
+STATIC CHAR16  gMenuQuery[24];
+STATIC UINTN   gMenuQueryLen = 0;
+
+STATIC VOID DrawIconPic(INT32 Kind, INT32 X, INT32 Y);
+
+STATIC
+BOOLEAN
+MenuIsSep(INT32 I)
+{
+  return (BOOLEAN)(gMenu[I].Label == NULL);
+}
+
+//
+// Case-insensitive substring test, so "mon" finds "System Monitor".
+//
+STATIC
+BOOLEAN
+TextContains(
+  CONST CHAR16  *Text,
+  CONST CHAR16  *Needle
+  )
+{
+  UINTN  I;
+
+  if (Needle[0] == L'\0') {
+    return TRUE;
+  }
+
+  for (; *Text != L'\0'; Text++) {
+    for (I = 0; Needle[I] != L'\0'; I++) {
+      if (Text[I] == L'\0' || Up(Text[I]) != Up(Needle[I])) {
+        break;
+      }
+    }
+    if (Needle[I] == L'\0') {
+      return TRUE;
+    }
+  }
+  return FALSE;
+}
+
+STATIC
+BOOLEAN
+MenuShown(INT32 I)
+{
+  return (BOOLEAN)(I >= 0 && I < (INT32)MENU_COUNT && !MenuIsSep(I) && TextContains(gMenu[I].Label, gMenuQuery));
+}
+
+STATIC
+INT32
+MenuItemH(INT32 I)
+{
+  return MenuIsSep(I) ? 3 * gS : gCH + 8 * gS;
+}
+
+//
+// Where the first app entry starts, below the header and the search box.
+//
+STATIC
+INT32
+MenuItemsTop(VOID)
+{
+  return 56 * gS;
+}
+
+//
+// Distance from the top of the menu to item I.
+//
+STATIC
+INT32
+MenuTop(INT32 Index)
+{
+  INT32  I;
+  INT32  Y = 0;
+
+  for (I = 0; I < Index && I < (INT32)MENU_COUNT; I++) {
+    Y += MenuItemH(I);
+  }
+  return Y;
+}
+
+STATIC
+INT32
+MenuFind(INT32 Py, CONST RECT *R)
+{
+  INT32  I;
+  INT32  Y;
+
+  for (I = 0; I < (INT32)MENU_COUNT; I++) {
+    Y = R->Y0 + MenuItemsTop() + MenuTop(I);
+    if (MenuShown(I) && Py >= Y && Py < Y + MenuItemH(I)) {
+      return I;
+    }
+  }
+  return -1;
+}
+
+//
+// Moves the highlight one entry up or down, skipping separators.
+//
+STATIC
+INT32
+MenuMove(INT32 From, INT32 Dir)
+{
+  INT32  I = From;
+
+  for (;;) {
+    I += Dir;
+    if (I < 0 || I >= (INT32)MENU_COUNT) {
+      return From;
+    }
+    if (MenuShown(I)) {
+      return I;
+    }
+  }
 }
 
 STATIC
 VOID
 MenuRect(RECT *R)
 {
-  INT32  ItemH = gCH + 6 * gS;
-  INT32  W = 18 * gCW;
-  INT32  H = 6 * ItemH + 4 * gS;
+  INT32  W = Imax(25 * gCW, 240);
+  INT32  H = MenuItemsTop() + MenuTop((INT32)MENU_COUNT) + 26 * gS;
 
-  SetRect(R, 0, gSH - gTB - H, W, H);
+  if (H > gSH - gTB - 8) {
+    H = gSH - gTB - 8;
+  }
+  SetRect(R, 4 * gS, gSH - gTB - H - 4 * gS, W, H);
 }
 
 STATIC
@@ -2170,30 +3469,108 @@ DrawTaskbar(VOID)
   CHAR16    Tmp[MAX_PATH + 24];
   EFI_TIME  Tm;
   INT32     Slot;
+  INT32     StartW = 11 * gCW;
+  INT32     BellX = TaskBellX();
   CONST CHAR16  *Title;
 
   ClipTo(0, Y, gSW, gSH);
-  Bevel(0, Y, gSW, gTB, TRUE);
 
-  Button(2 * gS, Y + 2 * gS, 8 * gCW, gTB - 4 * gS, L"AIOS", gMenuOpen);
+  Fill(0, Y, gSW, gTB, gTheme.Chrome0);
+  Fill(0, Y, gSW, gS, gTheme.Border);
+  Fill(0, Y, StartW + 10 * gS, gS, gTheme.Accent);
 
-  X = 8 * gCW + 6 * gS;
+  // Start button
+  Fill(4 * gS, Y + 4 * gS, StartW, gTB - 8 * gS, gMenuOpen ? gTheme.Accent : gTheme.Chrome1);
+  DrawText(4 * gS + 5 * gS, TextY(Y + (gTB - gCH) / 2), L"HyNIX", gMenuOpen ? C_WHITE : gTheme.ChromeText);
+
+  // Window buttons
+  X = 4 * gS + StartW + 8 * gS;
   for (I = 0; I < gWinCount; I++) {
+    BOOLEAN  Active;
+
     Slot = gOrder[I];
     Title = WinTitle(Slot, Tmp, sizeof(Tmp));
-    Bevel(X, Y + 2 * gS, Bw - 2 * gS, gTB - 4 * gS, (BOOLEAN)(Slot != Focus || gWins[Slot].Minimized));
-    DrawTextN(X + 3 * gS, TextY(Y + (gTB - gCH) / 2), Title, (UINTN)((Bw - 8 * gS) / gCW), C_BLACK);
+    Active = (BOOLEAN)(Slot == Focus && !gWins[Slot].Minimized);
+
+    if (X + Bw > BellX - 2 * gS) {
+      break;
+    }
+
+    Fill(X, Y + 4 * gS, Bw - 4 * gS, gTB - 8 * gS, Active ? gTheme.Chrome1 : gTheme.Chrome0);
+    if (Active) {
+      Fill(X, Y + gTB - 2 * gS, Bw - 4 * gS, 2 * gS, gTheme.Accent);
+    }
+    DrawTextEllipsis(X + 3 * gS, TextY(Y + (gTB - gCH) / 2), Title, (UINTN)((Bw - 8 * gS) / gCW),
+                     Active ? gTheme.ChromeText : gTheme.ChromeDim);
     X += Bw;
   }
 
-  if (gKbMouse) {
-    DrawText(gSW - 22 * gCW - 6 * gS, TextY(Y + (gTB - gCH) / 2), L"[KEY-MOUSE]", 0x800000);
+  // Network dot
+  Fill(BellX - 6 * gCW, Y + (gTB - 3 * gS) / 2, 3 * gS, 3 * gS,
+       gNetLink ? 0x35C08C : 0x6B7488);
+
+  // Notification bell with unread badge
+  if (gNotifyOpen) {
+    Fill(BellX, Y + 4 * gS, 5 * gCW, gTB - 8 * gS, gTheme.Accent);
+  }
+  {
+    UINT32  BellColor = gNotifyOpen ? C_WHITE : gTheme.ChromeDim;
+    INT32   Bx = BellX + 4 * gS;
+    INT32   By = Y + gTB / 2 - 6 * gS;
+
+    Fill(Bx + 3 * gS, By, 4 * gS, 6 * gS, BellColor);      // dome
+    Fill(Bx + 2 * gS, By + 3 * gS, 6 * gS, 3 * gS, BellColor);
+    Fill(Bx + 5 * gS, By + 6 * gS, 2 * gS, 2 * gS, BellColor);
+    Fill(Bx, By + 8 * gS, 10 * gS, gS, BellColor);          // rim
+  }
+  if (gNotifyUnread > 0) {
+    UnicodeSPrint(T, sizeof(T), L"%u", (UINT32)gNotifyUnread);
+    Fill(BellX + 4 * gCW, Y + 4 * gS, 2 * gS + (INT32)StrLen(T) * gCW, gCH, gTheme.Accent);
+    DrawText(BellX + 4 * gCW + 1 * gS, TextY(Y + 4 * gS), T, C_WHITE);
   }
 
+  // Clock and date
   if (!EFI_ERROR(gRT->GetTime(&Tm, NULL))) {
-    UnicodeSPrint(T, sizeof(T), L"%02u:%02u:%02u", (UINT32)Tm.Hour, (UINT32)Tm.Minute, (UINT32)Tm.Second);
-    Sunken(gSW - 10 * gCW - 6 * gS, Y + 3 * gS, 10 * gCW, gTB - 6 * gS, C_FACE);
-    DrawText(gSW - 9 * gCW - 6 * gS, TextY(Y + (gTB - gCH) / 2), T, C_BLACK);
+    if (gCfg.Seconds) {
+      UnicodeSPrint(T, sizeof(T), L"%02u:%02u:%02u", (UINT32)Tm.Hour, (UINT32)Tm.Minute, (UINT32)Tm.Second);
+    } else {
+      UnicodeSPrint(T, sizeof(T), L"%02u:%02u", (UINT32)Tm.Hour, (UINT32)Tm.Minute);
+    }
+    DrawText(gSW - 6 * gS - (INT32)StrLen(T) * gCW, TextY(Y + 3 * gS), T, gTheme.ChromeText);
+
+    UnicodeSPrint(T, sizeof(T), L"%04u-%02u-%02u", (UINT32)Tm.Year, (UINT32)Tm.Month, (UINT32)Tm.Day);
+    DrawText(gSW - 6 * gS - (INT32)StrLen(T) * gCW, TextY(Y + 3 * gS + gCH), T, gTheme.ChromeDim);
+  }
+
+  if (gKbMouse) {
+    DrawText(BellX - 16 * gCW, TextY(Y + (gTB - gCH) / 2), L"KEY-MOUSE", gTheme.Accent);
+  }
+}
+
+//
+// Map a launcher action to an icon picture.
+//
+STATIC
+INT32
+MenuIconKind(
+  INT32  Action
+  )
+{
+  switch (Action) {
+    case 0:  return 0;          // terminal
+    case 1:  return 1;          // folder
+    case 2:  return 2;          // note
+    case 3:  return 3;          // calculator
+    case 4:  return 4;          // info
+    case 5:  return 5;          // settings
+    case 6:  return 6;          // monitor
+    case 7:  return 7;          // browser
+    case 8:  return 8;          // network
+    case 9:  return 9;          // installer
+    case 10: return 4;          // about
+    case 11: return 10;         // restart
+    case 12: return 11;         // shut down
+    default: return 12;         // exit
   }
 }
 
@@ -2201,9 +3578,11 @@ STATIC
 VOID
 DrawMenu(VOID)
 {
-  RECT   R;
-  INT32  I;
-  INT32  ItemH = gCH + 6 * gS;
+  RECT     R;
+  INT32    I;
+  INT32    Y;
+  CHAR16   T[80];
+  INT32    TextX;
 
   MenuRect(&R);
   if (!RectsTouch(&R, &gDirty)) {
@@ -2211,28 +3590,59 @@ DrawMenu(VOID)
   }
 
   ClipTo(R.X0, R.Y0, R.X1, R.Y1);
-  Bevel(R.X0, R.Y0, R.X1 - R.X0, R.Y1 - R.Y0, TRUE);
 
-  for (I = 0; I < 6; I++) {
-    INT32  Y = R.Y0 + 2 * gS + I * ItemH;
-    BOOLEAN  Hot = (BOOLEAN)(I == gMenuSel);
+  // Panel with a shadow and an accent strip.
+  Fill(R.X0 + 3 * gS, R.Y0 + 3 * gS, R.X1 - R.X0, R.Y1 - R.Y0, 0x05070C);
+  Fill(R.X0, R.Y0, R.X1 - R.X0, R.Y1 - R.Y0, C_MENU);
+  Fill(R.X0, R.Y0, R.X1 - R.X0, gS, C_BORDER);
+  Fill(R.X0, R.Y0, R.X1 - R.X0, 3 * gS, gTheme.Accent);
 
-    if (Hot) {
-      Fill(R.X0 + 2 * gS, Y, R.X1 - R.X0 - 4 * gS, ItemH, C_NAVY);
-    }
-    DrawText(R.X0 + 8 * gS, TextY(Y + 3 * gS), gMenuItems[I], Hot ? C_WHITE : C_BLACK);
-    if (I == 4) {
-      Fill(R.X0 + 4 * gS, Y + ItemH - gS, R.X1 - R.X0 - 8 * gS, gS, C_SH);
-    }
+  // Header
+  DrawText(R.X0 + 6 * gS, TextY(R.Y0 + 7 * gS), L"HyNIX", gTheme.Accent);
+  DrawText(R.X1 - 6 * gS - 7 * gCW, TextY(R.Y0 + 7 * gS), L"LAUNCHER", C_DIM);
+
+  // Search box
+  Sunken(R.X0 + 6 * gS, R.Y0 + 22 * gS, R.X1 - R.X0 - 12 * gS, 20 * gS, C_SURF);
+  TextX = R.X0 + 9 * gS;
+  if (gMenuQueryLen == 0) {
+    DrawText(TextX, TextY(R.Y0 + 27 * gS), L"Type to search apps", C_DIM);
+  } else {
+    DrawTextN(TextX, TextY(R.Y0 + 27 * gS), gMenuQuery, 18, C_TEXT);
   }
+
+  for (I = 0; I < (INT32)MENU_COUNT; I++) {
+    Y = R.Y0 + MenuItemsTop() + MenuTop(I);
+
+    if (MenuIsSep(I)) {
+      Fill(R.X0 + 8 * gS, Y + gS, R.X1 - R.X0 - 16 * gS, gS, C_BORDER);
+      continue;
+    }
+    if (!MenuShown(I)) {
+      continue;
+    }
+
+    if (I == gMenuSel) {
+      Fill(R.X0 + 4 * gS, Y, R.X1 - R.X0 - 8 * gS, MenuItemH(I), gTheme.MenuHot);
+      Fill(R.X0 + 4 * gS, Y, 2 * gS, MenuItemH(I), gTheme.Accent);
+    }
+
+    DrawIconPic(MenuIconKind(gMenu[I].Action), R.X0 + 10 * gS, Y + 4 * gS);
+    DrawText(R.X0 + 32 * gS, TextY(Y + 4 * gS), gMenu[I].Label, C_TEXT);
+  }
+
+  UnicodeSPrint(T, sizeof(T), L"F1 close   Enter open");
+  DrawText(R.X0 + 6 * gS, TextY(R.Y1 - 10 * gS), T, C_DIM);
 }
 
 //
 // Desktop icons (double-click to open)
 //
-#define ICON_COUNT  4
+#define ICON_COUNT  6
 
-STATIC CONST CHAR16  *gIconNames[ICON_COUNT] = { L"Terminal", L"Files", L"Notepad", L"System" };
+STATIC CONST CHAR16  *gIconNames[ICON_COUNT] = {
+  L"Terminal", L"Files", L"Notepad", L"Settings", L"Browser", L"Monitor"
+};
+STATIC CONST INT32   gIconActions[ICON_COUNT] = { 0, 1, 2, 5, 7, 6 };   // launcher actions
 STATIC INT32         gIconSel = -1;
 
 STATIC
@@ -2245,6 +3655,27 @@ IconRect(INT32 I, RECT *R)
   SetRect(R, 10, 28 + I * (CellH + 8), CellW, CellH);
 }
 
+//
+// A filled circle, one row at a time. Used by the icon set so all app
+// symbols share the same rounded look.
+//
+STATIC
+VOID
+DrawDisc(INT32 Cx, INT32 Cy, INT32 R, UINT32 Color)
+{
+  INT32  Dy;
+  INT32  Dx;
+
+  for (Dy = -R; Dy <= R; Dy++) {
+    for (Dx = R; Dx >= 0; Dx--) {
+      if (Dx * Dx + Dy * Dy <= R * R) {
+        break;
+      }
+    }
+    Fill(Cx - Dx, Cy + Dy, 2 * Dx + 1, 1, Color);
+  }
+}
+
 STATIC
 VOID
 DrawIconPic(INT32 Kind, INT32 X, INT32 Y)
@@ -2253,34 +3684,100 @@ DrawIconPic(INT32 Kind, INT32 X, INT32 Y)
 
   switch (Kind) {
     case 0:                                         // terminal
-      Fill(X + 2, Y + 4, 28, 22, 0x404040);
-      Fill(X + 4, Y + 6, 24, 18, C_BLACK);
-      DrawGlyph(X + 8, Y + 8, L'>', 0x55FF55);
-      Fill(X + 12, Y + 26, 8, 3, 0x808080);
-      Fill(X + 8, Y + 29, 16, 2, 0x808080);
+      Fill(X + 2, Y + 5, 28, 23, gTheme.Chrome1);
+      Fill(X + 4, Y + 7, 24, 19, 0x08101A);
+      Fill(X + 2, Y + 5, 28, 2, gTheme.Accent);
+      DrawGlyph(X + 8, Y + 11, L'>', 0x8FE3C0);
+      Fill(X + 16, Y + 19, 8, 2, 0x8FE3C0);
       break;
     case 1:                                         // folder
-      Fill(X + 2, Y + 6, 12, 4, 0xC0A020);
-      Fill(X + 2, Y + 9, 28, 19, 0xFFD040);
-      Fill(X + 2, Y + 9, 28, 2, 0xFFE890);
-      Fill(X + 2, Y + 26, 28, 2, 0xB08810);
+      Fill(X + 2, Y + 8, 13, 5, gTheme.Accent);
+      Fill(X + 2, Y + 12, 28, 17, gTheme.Accent);
+      Fill(X + 4, Y + 14, 24, 13, 0x24304A);
+      Fill(X + 2, Y + 12, 28, 1, C_WHITE);
       break;
     case 2:                                         // notepad
-      Fill(X + 6, Y + 2, 20, 28, C_WHITE);
-      Fill(X + 6, Y + 2, 20, 4, C_NAVY);
-      Fill(X + 6, Y + 2, 2, 28, C_SH);
-      Fill(X + 24, Y + 2, 2, 28, C_SH);
-      Fill(X + 6, Y + 28, 20, 2, C_SH);
+      Fill(X + 8, Y + 3, 16, 26, C_SH);
+      Fill(X + 9, Y + 4, 14, 24, C_WHITE);
+      Fill(X + 9, Y + 4, 14, 4, gTheme.Accent);
       for (I = 0; I < 5; I++) {
-        Fill(X + 10, Y + 10 + I * 4, 12, 2, 0x4040C0);
+        Fill(X + 12, Y + 11 + I * 4, 8, 2, 0x8A94A8);
       }
       break;
+    case 3:                                         // calculator
+      Fill(X + 7, Y + 3, 18, 26, gTheme.Chrome1);
+      Fill(X + 9, Y + 5, 14, 5, 0x08101A);
+      {
+        INT32  R;
+        INT32  C;
+        for (R = 0; R < 4; R++) {
+          for (C = 0; C < 3; C++) {
+            Fill(X + 9 + C * 5, Y + 13 + R * 4, 3, 3, gTheme.Accent);
+          }
+        }
+      }
+      break;
+    case 5:                                         // settings gear
+      DrawDisc(X + 16, Y + 16, 12, gTheme.Accent);
+      Fill(X + 13, Y + 1, 6, 5, gTheme.Accent);
+      Fill(X + 13, Y + 26, 6, 5, gTheme.Accent);
+      Fill(X + 1, Y + 13, 5, 6, gTheme.Accent);
+      Fill(X + 26, Y + 13, 5, 6, gTheme.Accent);
+      DrawDisc(X + 16, Y + 16, 5, gTheme.Chrome0);
+      break;
+    case 6:                                         // monitor
+      Fill(X + 2, Y + 4, 28, 18, gTheme.Accent);
+      Fill(X + 4, Y + 6, 24, 14, 0x08101A);
+      Fill(X + 7, Y + 15, 3, 4, C_WHITE);
+      Fill(X + 12, Y + 12, 3, 7, C_WHITE);
+      Fill(X + 17, Y + 9, 3, 10, C_WHITE);
+      Fill(X + 22, Y + 6, 3, 13, 0x59D2A8);
+      Fill(X + 14, Y + 22, 4, 6, gTheme.Chrome1);
+      Fill(X + 8, Y + 28, 16, 3, gTheme.Chrome1);
+      break;
+    case 7:                                         // browser globe
+      DrawDisc(X + 16, Y + 16, 13, gTheme.Accent);
+      DrawDisc(X + 16, Y + 16, 11, 0x18324E);
+      Fill(X + 15, Y + 5, 2, 22, C_WHITE);
+      Fill(X + 5, Y + 15, 22, 2, C_WHITE);
+      Fill(X + 8, Y + 9, 16, 1, 0x8FB6E0);
+      Fill(X + 8, Y + 22, 16, 1, 0x8FB6E0);
+      break;
+    case 8:                                         // network
+      Fill(X + 4, Y + 5, 8, 8, gTheme.Accent);
+      Fill(X + 20, Y + 5, 8, 8, gTheme.Accent);
+      Fill(X + 12, Y + 19, 8, 8, gTheme.Accent);
+      Fill(X + 11, Y + 8, 10, 2, 0x8FB6E0);
+      Fill(X + 15, Y + 12, 2, 8, 0x8FB6E0);
+      break;
+    case 9:                                         // installer / box
+      Fill(X + 3, Y + 14, 26, 15, gTheme.Accent);
+      Fill(X + 14, Y + 3, 4, 9, C_WHITE);
+      Fill(X + 10, Y + 11, 12, 2, C_WHITE);
+      Fill(X + 13, Y + 13, 6, 2, C_WHITE);
+      Fill(X + 15, Y + 15, 2, 2, C_WHITE);
+      break;
+    case 10:                                        // restart arrow
+      DrawDisc(X + 16, Y + 16, 13, gTheme.Accent);
+      DrawDisc(X + 16, Y + 16, 9, gTheme.Chrome0);
+      Fill(X + 12, Y + 2, 9, 8, gTheme.Chrome0);
+      Fill(X + 12, Y + 3, 3, 7, gTheme.Accent);
+      break;
+    case 11:                                        // power
+      DrawDisc(X + 16, Y + 16, 13, gTheme.Accent);
+      DrawDisc(X + 16, Y + 16, 9, gTheme.Chrome0);
+      Fill(X + 15, Y + 2, 3, 13, gTheme.Accent);
+      break;
+    case 12:                                        // exit
+      Fill(X + 5, Y + 4, 13, 24, gTheme.Accent);
+      Fill(X + 7, Y + 6, 9, 20, 0x08101A);
+      Fill(X + 19, Y + 14, 9, 4, C_WHITE);
+      Fill(X + 22, Y + 11, 2, 2, C_WHITE);
+      break;
     default:                                        // system info
-      Fill(X + 4, Y + 4, 24, 22, C_NAVY);
-      Fill(X + 6, Y + 6, 20, 16, 0x40A0E0);
-      DrawGlyph(X + 16 - 4 * gS, Y + 15 - 4 * gS, L'i', C_WHITE);
-      Fill(X + 12, Y + 26, 8, 3, 0x808080);
-      Fill(X + 8, Y + 29, 16, 2, 0x808080);
+      DrawDisc(X + 16, Y + 16, 13, gTheme.Accent);
+      Fill(X + 14, Y + 9, 4, 4, C_WHITE);
+      Fill(X + 14, Y + 15, 4, 10, C_WHITE);
       break;
   }
 }
@@ -2292,6 +3789,7 @@ DrawDesktopIcons(VOID)
   INT32  I;
   RECT   R;
   INT32  Tw;
+  INT32  X;
 
   for (I = 0; I < ICON_COUNT; I++) {
     IconRect(I, &R);
@@ -2299,13 +3797,18 @@ DrawDesktopIcons(VOID)
       continue;
     }
     ClipTo(R.X0, R.Y0, R.X1, R.Y1);
-    DrawIconPic(I, R.X0 + (R.X1 - R.X0 - 32) / 2, R.Y0 + 2);
+    DrawIconPic(MenuIconKind(gIconActions[I]), R.X0 + (R.X1 - R.X0 - 32) / 2, R.Y0 + 2);
 
     Tw = (INT32)StrLen(gIconNames[I]) * gCW;
-    if (I == gIconSel) {
-      Fill(R.X0 + (R.X1 - R.X0 - Tw) / 2 - 2 * gS, R.Y0 + 36, Tw + 4 * gS, gCH, C_NAVY);
+    if (Tw > R.X1 - R.X0) {
+      Tw = R.X1 - R.X0;
     }
-    DrawText(R.X0 + (R.X1 - R.X0 - Tw) / 2, TextY(R.Y0 + 36), gIconNames[I], C_WHITE);
+    X = R.X0 + (R.X1 - R.X0 - Tw) / 2;
+
+    // A small plate keeps every label readable on any wallpaper.
+    Fill(X - 2 * gS, TextY(R.Y0 + 36) - gS, Tw + 4 * gS, 8 * gS + 2 * gS,
+         (I == gIconSel) ? gTheme.Accent : 0x0D1524);
+    DrawTextEllipsis(X, TextY(R.Y0 + 36), gIconNames[I], (UINTN)(Tw / gCW), C_WHITE);
   }
 }
 
@@ -2348,6 +3851,73 @@ ToggleMax(INT32 Slot)
   }
 }
 
+//
+// Desktop wallpaper. Three styles: Aurora, Slate and Midnight.
+//
+STATIC
+VOID
+DrawWallpaper(VOID)
+{
+  INT32   Step = 4 * gS;
+  INT32   H = gSH - gTB;
+  INT32   N = (H + Step - 1) / Step;
+  INT32   Den = (N > 1) ? N - 1 : 1;
+  INT32   I;
+  UINT32  R;
+  UINT32  G;
+  UINT32  B;
+  INT32   X;
+  INT32   Y;
+
+  for (I = 0; I < N; I++) {
+    R = (((gTheme.Desk0 >> 16) & 0xFF) * (UINT32)(Den - I) + ((gTheme.Desk1 >> 16) & 0xFF) * (UINT32)I) / (UINT32)Den;
+    G = (((gTheme.Desk0 >> 8) & 0xFF) * (UINT32)(Den - I) + ((gTheme.Desk1 >> 8) & 0xFF) * (UINT32)I) / (UINT32)Den;
+    B = ((gTheme.Desk0 & 0xFF) * (UINT32)(Den - I) + (gTheme.Desk1 & 0xFF) * (UINT32)I) / (UINT32)Den;
+    Fill(0, I * Step, gSW, Step, (R << 16) | (G << 8) | B);
+  }
+
+  if (gCfg.Wall == 0) {
+    // Aurora: a few soft diagonal streaks of accent colour.
+    UINT32  Mix = ((((gTheme.Accent >> 16) & 0xFF) + ((gTheme.Desk1 >> 16) & 0xFF) * 11) / 12 << 16) |
+                  ((((gTheme.Accent >> 8) & 0xFF) + ((gTheme.Desk1 >> 8) & 0xFF) * 11) / 12 << 8) |
+                  (((gTheme.Accent & 0xFF) + (gTheme.Desk1 & 0xFF) * 11) / 12);
+
+    for (I = 0; I < 5; I++) {
+      for (Y = 0; Y < H; Y += 3 * gS) {
+        X = ((Y / 3) + I * (gSW / 5)) % (gSW + 40 * gS) - 20 * gS;
+        Fill(X, Y, 9 * gS, 3 * gS, Mix);
+      }
+    }
+  } else if (gCfg.Wall == 1) {
+    // Slate: a quiet grid.
+    for (X = 0; X < gSW; X += 32 * gS) {
+      Fill(X, 0, gS, H, gTheme.Desk2);
+    }
+    for (Y = 0; Y < H; Y += 32 * gS) {
+      Fill(0, Y, gSW, gS, gTheme.Desk2);
+    }
+  } else {
+    // Midnight: a few fixed stars.
+    UINT32  Seed = 12345;
+
+    for (I = 0; I < 90; I++) {
+      Seed = Seed * 1103515245 + 12345;
+      X = (INT32)((Seed >> 16) % (UINT32)gSW);
+      Seed = Seed * 1103515245 + 12345;
+      Y = (INT32)((Seed >> 16) % (UINT32)H);
+      Fill(X, Y, gS, gS, (I % 7 == 0) ? gTheme.Accent : 0x6C7A96);
+    }
+  }
+
+  // A subtle accent glow in the lower right corner.
+  for (I = 1; I < 6; I++) {
+    INT32  W = gSW / 3 - I * 10 * gS;
+    if (W > 0) {
+      Fill(gSW - W, H - W / 3, W, W / 3, gTheme.Desk2);
+    }
+  }
+}
+
 STATIC
 VOID
 GuiCompose(VOID)
@@ -2357,10 +3927,10 @@ GuiCompose(VOID)
   INT32  Focus = FocusSlot();
 
   ClipTo(0, 0, gSW, gSH);
-  Fill(0, 0, gSW, gSH, C_DESK);
+  DrawWallpaper();
+  HyLogoMark(gScene, gSW, gSW, gSH, gSW - 34 * gS, gSH - gTB - 34 * gS, 20 * gS, 0x1E6E66, 0x2A3446);
   DrawDesktopIcons();
   ClipTo(0, 0, gSW, gSH);
-  DrawText(gSW - 14 * gCW, gSH - gTB - 2 * gCH, L"AIOS " AIOS_VERSION, 0x40A0A0);
 
   for (I = 0; I < gWinCount; I++) {
     Slot = gOrder[I];
@@ -2369,10 +3939,16 @@ GuiCompose(VOID)
     }
   }
 
+  if (gNotifyOpen) {
+    DrawNotifyPanel();
+  }
+
   DrawTaskbar();
   if (gMenuOpen) {
     DrawMenu();
   }
+
+  DrawToast();
 }
 
 //
@@ -2547,13 +4123,17 @@ GuiRender(VOID)
 //
 //
 // Firmware often has no mouse driver at all (QEMU/OVMF is one example),
-// so AIOS also talks to the PS/2 mouse hardware directly through the
+// so HyNIX also talks to the PS/2 mouse hardware directly through the
 // keyboard controller (ports 60h/64h). This works in QEMU, VMware and
 // on laptops with a PS/2 touchpad.
 //
 STATIC EFI_CPU_IO2_PROTOCOL  *gCpuIo = NULL;
-STATIC UINT8                 gPs2Pkt[3];
+STATIC UINT8                 gPs2Pkt[4];
 STATIC UINTN                 gPs2N = 0;
+STATIC UINTN                 gPs2Bytes = 3;      // 3 = standard mouse, 4 = IntelliMouse / touchpad
+STATIC UINT8                 gPs2Id = 0;
+STATIC INT32                 gPs2AccX = 0;       // half-step remainder, smooths slow touchpad moves
+STATIC INT32                 gPs2AccY = 0;
 
 STATIC
 UINT8
@@ -2607,6 +4187,17 @@ KbcWaitOut(VOID)
 }
 
 STATIC
+VOID
+KbcFlush(VOID)
+{
+  UINTN  I;
+
+  for (I = 0; I < 64 && (KbcIn(0x64) & 0x01) != 0; I++) {
+    KbcIn(0x60);
+  }
+}
+
+STATIC
 BOOLEAN
 MouseCmd(UINT8 Cmd)
 {
@@ -2625,6 +4216,40 @@ MouseCmd(UINT8 Cmd)
 }
 
 STATIC
+BOOLEAN
+MouseCmdArg(UINT8 Cmd, UINT8 Arg)
+{
+  if (!MouseCmd(Cmd)) {
+    return FALSE;
+  }
+  if (!KbcWaitIn()) {
+    return FALSE;
+  }
+  KbcOut(0x64, 0xD4);
+  if (!KbcWaitIn()) {
+    return FALSE;
+  }
+  KbcOut(0x60, Arg);
+  if (!KbcWaitOut()) {
+    return FALSE;
+  }
+  return (BOOLEAN)(KbcIn(0x60) == 0xFA);
+}
+
+STATIC
+UINT8
+MouseReadId(VOID)
+{
+  if (!MouseCmd(0xF2)) {
+    return 0;
+  }
+  if (!KbcWaitOut()) {
+    return 0;
+  }
+  return KbcIn(0x60);
+}
+
+STATIC
 VOID
 Ps2MouseInit(VOID)
 {
@@ -2633,6 +4258,8 @@ Ps2MouseInit(VOID)
 
   gPs2Ok = FALSE;
   gPs2N = 0;
+  gPs2Bytes = 3;
+  gPs2Id = 0;
 
   if (gNoPs2) {
     return;
@@ -2646,9 +4273,7 @@ Ps2MouseInit(VOID)
     return;
   }
 
-  for (I = 0; I < 32 && (KbcIn(0x64) & 0x01) != 0; I++) {
-    KbcIn(0x60);
-  }
+  KbcFlush();
 
   if (!KbcWaitIn()) {
     return;
@@ -2663,7 +4288,7 @@ Ps2MouseInit(VOID)
     return;
   }
   Cmd = KbcIn(0x60);
-  Cmd = (UINT8)(Cmd & ~0x20);                     // mouse clock on
+  Cmd = (UINT8)((Cmd | 0x02) & ~0x20);            // mouse IRQ on, mouse clock on
 
   if (!KbcWaitIn()) {
     return;
@@ -2674,8 +4299,106 @@ Ps2MouseInit(VOID)
   }
   KbcOut(0x60, Cmd);
 
-  MouseCmd(0xF6);                                 // set defaults
+  KbcFlush();
+  MouseCmd(0xFF);                                 // reset the mouse
+  for (I = 0; I < 3; I++) {                       // drain ACK, self-test and id
+    if (KbcWaitOut()) {
+      KbcIn(0x60);
+    }
+  }
+  MouseCmd(0xF6);                                 // set defaults (3-byte packets)
+
+  //
+  // Ask for IntelliMouse 4-byte packets.  Many touchpads send 4-byte
+  // packets in this mode; reading them as 3-byte packets is what made
+  // the cursor jump around.  If the device does not support it, stay
+  // with the standard 3-byte packets.
+  //
+  if (MouseCmdArg(0xF3, 200) && MouseCmdArg(0xF3, 100) && MouseCmdArg(0xF3, 80)) {
+    gPs2Id = MouseReadId();
+    if (gPs2Id >= 3) {
+      gPs2Bytes = 4;
+    }
+  }
+  if (gPs2Bytes == 3) {
+    MouseCmd(0xF6);
+  }
+
+  // Report at 100 Hz so small movements arrive in small, even steps.
+  MouseCmdArg(0xF3, 100);
+
   gPs2Ok = MouseCmd(0xF4);                        // enable data reporting
+  gPs2N = 0;
+  gPs2AccX = 0;
+  gPs2AccY = 0;
+  KbcFlush();
+}
+
+//
+// Feed one byte into the packet parser.  Byte 0 must have the sync bit
+// (bit 3) set and the two overflow bits clear.  Anything else is a
+// stray byte and is dropped, so the parser always finds the packet
+// boundary again.
+//
+STATIC
+VOID
+Ps2Feed(UINT8 B)
+{
+  INT32  Dx;
+  INT32  Dy;
+
+  if (gPs2N == 0 && (B & 0xC8) != 0x08) {
+    return;
+  }
+
+  gPs2Pkt[gPs2N++] = B;
+  if (gPs2N < gPs2Bytes) {
+    return;
+  }
+  gPs2N = 0;
+
+  if ((gPs2Pkt[0] & 0xC0) != 0) {                 // overflow: drop the packet
+    return;
+  }
+
+  Dx = (INT32)gPs2Pkt[1] - ((gPs2Pkt[0] & 0x10) ? 256 : 0);
+  Dy = (INT32)gPs2Pkt[2] - ((gPs2Pkt[0] & 0x20) ? 256 : 0);
+
+  // Clamp one packet so a single bad report cannot throw the cursor.
+  if (Dx > 24) {
+    Dx = 24;
+  } else if (Dx < -24) {
+    Dx = -24;
+  }
+  if (Dy > 24) {
+    Dy = 24;
+  } else if (Dy < -24) {
+    Dy = -24;
+  }
+
+  // Half-speed with a remainder: one count moves half a pixel, so slow
+  // touchpad strokes give small, even cursor steps instead of jumps.
+  gPs2AccX += Dx;
+  gPs2AccY += Dy;
+  if (gPs2AccX > 48) {
+    gPs2AccX = 48;
+  } else if (gPs2AccX < -48) {
+    gPs2AccX = -48;
+  }
+  if (gPs2AccY > 48) {
+    gPs2AccY = 48;
+  } else if (gPs2AccY < -48) {
+    gPs2AccY = -48;
+  }
+  Dx = gPs2AccX / 2;
+  Dy = gPs2AccY / 2;
+  gPs2AccX -= Dx * 2;
+  gPs2AccY -= Dy * 2;
+
+  gMx = Imax(0, Imin(gSW - 1, gMx + Dx));
+  gMy = Imax(0, Imin(gSH - 1, gMy - Dy));
+  gBtn = (BOOLEAN)((gPs2Pkt[0] & 0x01) != 0);
+  gPtrEventsRel++;
 }
 
 STATIC
@@ -2685,44 +4408,21 @@ Ps2Poll(VOID)
   UINTN  N;
   UINT8  St;
   UINT8  B;
-  INT32  Dx;
-  INT32  Dy;
 
   if (!gPs2Ok) {
     return;
   }
 
-  for (N = 0; N < 24; N++) {
+  for (N = 0; N < 32; N++) {
     St = KbcIn(0x64);
-    if ((St & 0x21) != 0x21) {                    // need: output full + from mouse
+    if ((St & 0x01) == 0) {                       // no data ready
+      break;
+    }
+    if ((St & 0x20) == 0) {                       // keyboard byte: leave it for the firmware
       break;
     }
     B = KbcIn(0x60);
-
-    if (gPs2N == 0 && (B & 0x08) == 0) {          // out of sync, skip
-      continue;
-    }
-    gPs2Pkt[gPs2N++] = B;
-
-    if (gPs2N == 3) {
-      gPs2N = 0;
-      Dx = (INT32)gPs2Pkt[1] - (INT32)(((UINT32)gPs2Pkt[0] << 4) & 0x100);
-      Dy = (INT32)gPs2Pkt[2] - (INT32)(((UINT32)gPs2Pkt[0] << 3) & 0x100);
-      if ((gPs2Pkt[0] & 0xC0) != 0) {
-        Dx = 0;
-        Dy = 0;
-      }
-      if (Dx > 6 || Dx < -6) {
-        Dx *= 2;
-      }
-      if (Dy > 6 || Dy < -6) {
-        Dy *= 2;
-      }
-      gMx = Imax(0, Imin(gSW - 1, gMx + Dx));
-      gMy = Imax(0, Imin(gSH - 1, gMy - Dy));
-      gBtn = (BOOLEAN)((gPs2Pkt[0] & 0x01) != 0);
-      gPtrEventsRel++;
-    }
+    Ps2Feed(B);
   }
 }
 
@@ -2779,7 +4479,14 @@ InitPointers(VOID)
     gBS->FreePool(H);
   }
 
-  Ps2MouseInit();
+  //
+  // Only talk to the PS/2 port when the firmware has no pointer of its
+  // own.  Many laptops expose the touchpad through both paths; using
+  // both at once made the cursor jump and double its movement.
+  //
+  if (gSpCount == 0 && gApCount == 0) {
+    Ps2MouseInit();
+  }
 }
 
 STATIC
@@ -2802,11 +4509,15 @@ PollPointers(VOID)
     gPtrEventsRel++;
     Dx = (INT32)Ss.RelativeMovementX;
     Dy = (INT32)Ss.RelativeMovementY;
-    if (Dx > 6 || Dx < -6) {
-      Dx *= 2;
+    if (Dx > 32) {
+      Dx = 32;
+    } else if (Dx < -32) {
+      Dx = -32;
     }
-    if (Dy > 6 || Dy < -6) {
-      Dy *= 2;
+    if (Dy > 32) {
+      Dy = 32;
+    } else if (Dy < -32) {
+      Dy = -32;
     }
     gMx = Imax(0, Imin(gSW - 1, gMx + Dx));
     gMy = Imax(0, Imin(gSH - 1, gMy + Dy));
@@ -2860,22 +4571,50 @@ MenuAction(INT32 Item)
       OpenNote(0, L"\\NOTE.TXT");
       break;
     case 3:
+      OpenCalc();
+      break;
+    case 4:
       Slot = FindWin(W_SYSINFO);
       if (Slot >= 0) {
         BringToFront(Slot);
       } else {
-        NewWin(W_SYSINFO, 48 * gCW, 10 * gCH, NULL);
+        NewWin(W_SYSINFO, 50 * gCW, 12 * gCH, NULL);
       }
       break;
-    case 4:
+    case 5:
+      OpenSettings();
+      break;
+    case 6:
+      OpenMonitor();
+      break;
+    case 7:
+      OpenBrowser(NULL);
+      break;
+    case 8:
+      OpenNetwork();
+      break;
+    case 9:
+      OpenInstaller();
+      break;
+    case 10:
       Slot = FindWin(W_ABOUT);
       if (Slot >= 0) {
         BringToFront(Slot);
       } else {
-        NewWin(W_ABOUT, 32 * gCW, 8 * gCH, NULL);
+        NewWin(W_ABOUT, 72 * gCW, 24 * gCH, NULL);
       }
       break;
-    case 5:
+    case 11:
+      Notify(L"Restarting HyNIX...");
+      gBS->Stall(400 * 1000);
+      gRT->ResetSystem(EfiResetWarm, EFI_SUCCESS, 0, NULL);
+      break;
+    case 12:
+      Notify(L"Shutting down...");
+      gBS->Stall(400 * 1000);
+      gRT->ResetSystem(EfiResetShutdown, EFI_SUCCESS, 0, NULL);
+      break;
+    case 13:
       gGuiQuit = TRUE;
       gAbortRead = TRUE;
       break;
@@ -2894,7 +4633,6 @@ HandlePress(VOID)
   RECT    B;
   INT32   I;
   INT32   Slot;
-  INT32   ItemH = gCH + 6 * gS;
   INT32   X;
   INT32   Bw;
   BOOLEAN Dbl;
@@ -2906,35 +4644,73 @@ HandlePress(VOID)
   gLastClickX = gMx;
   gLastClickY = gMy;
 
+  // notification panel
+  if (gNotifyOpen) {
+    RECT  N;
+
+    NotifyPanelRect(&N);
+    if (RectHit(&N, gMx, gMy)) {
+      return;
+    }
+    gNotifyOpen = FALSE;
+    Inval(N.X0, N.Y0, N.X1 - N.X0, N.Y1 - N.Y0);
+    Inval(0, gSH - gTB, gSW, gTB);
+  }
+
   // start menu
   if (gMenuOpen) {
     MenuRect(&M);
     if (RectHit(&M, gMx, gMy)) {
-      I = (gMy - M.Y0 - 2 * gS) / ItemH;
+      I = MenuFind(gMy, &M);
       gMenuOpen = FALSE;
       Inval(M.X0, M.Y0, M.X1 - M.X0, M.Y1 - M.Y0);
-      if (I >= 0 && I < 6) {
-        MenuAction(I);
+      InvalAll();
+      if (I >= 0 && MenuShown(I)) {
+        MenuAction(gMenu[I].Action);
       }
       return;
     }
     gMenuOpen = FALSE;
     Inval(M.X0, M.Y0, M.X1 - M.X0, M.Y1 - M.Y0);
-    Inval(0, gSH - gTB, 10 * gCW, gTB);
+    InvalAll();
   }
 
   // taskbar
   if (gMy >= gSH - gTB) {
-    if (gMx < 8 * gCW + 4 * gS) {
+    if (gMx < 11 * gCW + 12 * gS) {
       gMenuOpen = TRUE;
       gMenuSel = 0;
+      gMenuQueryLen = 0;
+      gMenuQuery[0] = L'\0';
       MenuRect(&M);
       Inval(M.X0, M.Y0, M.X1 - M.X0, M.Y1 - M.Y0);
-      Inval(0, gSH - gTB, 10 * gCW, gTB);
+      Inval(0, gSH - gTB, 14 * gCW, gTB);
       return;
     }
+
+    if (gMx >= gSW - TaskClockW() - 8 * gS) {
+      OpenMonitor();
+      Inval(0, gSH - gTB, gSW, gTB);
+      return;
+    }
+    if (gMx >= TaskBellX() && gMx < TaskBellX() + 5 * gCW) {
+      gNotifyOpen = (BOOLEAN)!gNotifyOpen;
+      if (gNotifyOpen) {
+        gNotifyUnread = 0;
+        NotifyPanelRect(&R);
+        Inval(R.X0, R.Y0, R.X1 - R.X0, R.Y1 - R.Y0);
+      }
+      Inval(0, gSH - gTB, gSW, gTB);
+      return;
+    }
+    if (gMx >= TaskBellX() - 6 * gCW && gMx < TaskBellX()) {
+      OpenNetwork();
+      Inval(0, gSH - gTB, gSW, gTB);
+      return;
+    }
+
     Bw = TaskBtnWidth();
-    X = 8 * gCW + 6 * gS;
+    X = 11 * gCW + 20 * gS;
     for (I = 0; I < (INT32)gWinCount; I++) {
       Slot = gOrder[I];
       if (gMx >= X && gMx < X + Bw) {
@@ -3015,6 +4791,21 @@ HandlePress(VOID)
       case W_NOTE:
         NoteClick(Slot, &C, gMx, gMy);
         break;
+      case W_CALC:
+        CalcClick(Slot, &C, gMx, gMy);
+        break;
+      case W_SETTINGS:
+        SettingsClick(Slot, &C, gMx, gMy);
+        break;
+      case W_BROWSER:
+        BrowserClick(Slot, &C, gMx, gMy);
+        break;
+      case W_NET:
+        NetClick(Slot, &C, gMx, gMy);
+        break;
+      case W_INSTALL:
+        InstallClick(Slot, &C, gMx, gMy);
+        break;
       default:
         break;
     }
@@ -3044,7 +4835,7 @@ HandlePress(VOID)
       Inval(R.X0, R.Y0, R.X1 - R.X0, R.Y1 - R.Y0);
       if (Dbl) {
         gIconSel = -1;
-        MenuAction(Hit);
+        MenuAction(gIconActions[Hit]);
       }
     }
   }
@@ -3094,11 +4885,28 @@ GuiKeyFilter(EFI_INPUT_KEY *Key)
 
   if (Key->ScanCode == SCAN_F1) {
     RECT  M;
+
     gMenuOpen = (BOOLEAN)!gMenuOpen;
     gMenuSel = 0;
+    gMenuQueryLen = 0;
+    gMenuQuery[0] = L'\0';
+    if (gMenuOpen) {
+      gNotifyOpen = FALSE;
+    }
     MenuRect(&M);
     Inval(M.X0, M.Y0, M.X1 - M.X0, M.Y1 - M.Y0);
-    Inval(0, gSH - gTB, 10 * gCW, gTB);
+    Inval(0, gSH - gTB, gSW, gTB);
+    InvalAll();
+    return TRUE;
+  }
+
+  if (gNotifyOpen && Key->ScanCode == SCAN_ESC) {
+    RECT  N;
+
+    gNotifyOpen = FALSE;
+    NotifyPanelRect(&N);
+    Inval(N.X0, N.Y0, N.X1 - N.X0, N.Y1 - N.Y0);
+    Inval(0, gSH - gTB, gSW, gTB);
     return TRUE;
   }
 
@@ -3134,20 +4942,45 @@ GuiKeyFilter(EFI_INPUT_KEY *Key)
 
   if (gMenuOpen && !gKbMouse) {
     RECT  M;
+    INT32 I;
 
     MenuRect(&M);
-    if (Key->ScanCode == SCAN_UP && gMenuSel > 0) {
-      gMenuSel--;
-    } else if (Key->ScanCode == SCAN_DOWN && gMenuSel < 5) {
-      gMenuSel++;
+
+    if (Key->ScanCode == SCAN_UP) {
+      gMenuSel = MenuMove(gMenuSel, -1);
+    } else if (Key->ScanCode == SCAN_DOWN) {
+      gMenuSel = MenuMove(gMenuSel, 1);
     } else if (Key->ScanCode == SCAN_ESC) {
       gMenuOpen = FALSE;
+    } else if (Key->UnicodeChar == CHAR_BACKSPACE) {
+      if (gMenuQueryLen > 0) {
+        gMenuQueryLen--;
+        gMenuQuery[gMenuQueryLen] = L'\0';
+      }
+    } else if (Key->UnicodeChar >= L' ' && Key->UnicodeChar <= L'~') {
+      if (gMenuQueryLen < sizeof(gMenuQuery) / sizeof(gMenuQuery[0]) - 1) {
+        gMenuQuery[gMenuQueryLen++] = Key->UnicodeChar;
+        gMenuQuery[gMenuQueryLen] = L'\0';
+      }
     } else if (Key->UnicodeChar == CHAR_CARRIAGE_RETURN) {
       gMenuOpen = FALSE;
-      MenuAction(gMenuSel);
+      if (MenuShown(gMenuSel)) {
+        MenuAction(gMenu[gMenuSel].Action);
+      }
     }
+
+    // Keep the highlight on a visible entry after filtering.
+    if (!MenuShown(gMenuSel)) {
+      for (I = 0; I < (INT32)MENU_COUNT; I++) {
+        if (MenuShown(I)) {
+          gMenuSel = I;
+          break;
+        }
+      }
+    }
+
     Inval(M.X0, M.Y0, M.X1 - M.X0, M.Y1 - M.Y0);
-    Inval(0, gSH - gTB, 10 * gCW, gTB);
+    Inval(0, gSH - gTB, gSW, gTB);
     return TRUE;
   }
 
@@ -3256,6 +5089,21 @@ GuiKeyFilter(EFI_INPUT_KEY *Key)
     case W_NOTE:
       NoteKey(Slot, &C, Key);
       break;
+    case W_CALC:
+      CalcKey(Slot, &C, Key);
+      break;
+    case W_SETTINGS:
+      SettingsKey(Slot, Key);
+      break;
+    case W_BROWSER:
+      BrowserKey(Slot, Key);
+      break;
+    case W_NET:
+      NetKey(Slot, Key);
+      break;
+    case W_INSTALL:
+      InstallKey(Slot, Key);
+      break;
     default:
       break;
   }
@@ -3302,12 +5150,17 @@ GuiPump(VOID)
 
     MenuRect(&M);
     if (RectHit(&M, gMx, gMy)) {
-      Item = (gMy - M.Y0 - 2 * gS) / (gCH + 6 * gS);
-      if (Item >= 0 && Item < 6 && Item != gMenuSel) {
+      Item = MenuFind(gMy, &M);
+      if (Item >= 0 && !MenuIsSep(Item) && Item != gMenuSel) {
         gMenuSel = Item;
         Inval(M.X0, M.Y0, M.X1 - M.X0, M.Y1 - M.Y0);
       }
     }
+  }
+
+  if (gToastOn && gTicks - gToastTick > gTicksPerSec * 3) {
+    gToastOn = FALSE;
+    Inval(gSW - 40 * gCW, gSH - gTB - 8 * gCH, 40 * gCW, 8 * gCH);
   }
 
   if (!EFI_ERROR(gRT->GetTime(&Tm, NULL)) && Tm.Second != gLastSec) {
@@ -3316,8 +5169,13 @@ GuiPump(VOID)
     }
     gSecTick = gTicks;
     gLastSec = Tm.Second;
-    Inval(gSW - 10 * gCW - 6 * gS, gSH - gTB, 10 * gCW + 6 * gS, gTB);
+    Inval(gSW - TaskClockW() - 8 * gS, gSH - gTB, TaskClockW() + 8 * gS, gTB);
+
     Slot = FindWin(W_SYSINFO);
+    if (Slot >= 0 && !gWins[Slot].Minimized) {
+      InvalClient(Slot);
+    }
+    Slot = FindWin(W_MONITOR);
     if (Slot >= 0 && !gWins[Slot].Minimized) {
       InvalClient(Slot);
     }
@@ -3352,8 +5210,10 @@ GuiInit(INT32 ForceScale)
   gCW = 8 * gS;
   gCH = 10 * gS;
   gB = 2 * gS;
-  gTH = gCH + 2 * gS;
-  gTB = gCH + 8 * gS;
+  gTH = gCH + 3 * gS;
+  gTB = gCH + 13 * gS;
+
+  ApplyTheme();
 
   Bytes = (UINTN)gSW * (UINTN)gSH * 4;
   Status = gBS->AllocatePool(EfiBootServicesData, Bytes, (VOID **)&gScene);
@@ -3384,8 +5244,32 @@ GuiInit(INT32 ForceScale)
   gPending[0] = L'\0';
   gTermDirty = FALSE;
   gHasDirty = FALSE;
+  gNotifyOpen = FALSE;
+  gMenuQueryLen = 0;
+  gMenuQuery[0] = L'\0';
 
   InitPointers();
+
+  //
+  // Load the saved look, and greet the user on the very first boot.
+  //
+  {
+    BOOLEAN  HadSettings = SettingsLoad();
+    HYNETINFO  Ni;
+
+    ApplyTheme();
+
+    NetQuery(&Ni);
+    gNetLink = (BOOLEAN)(Ni.Present && Ni.LinkUp);
+
+    if (!HadSettings) {
+      Notify(L"Welcome to HyNIX. Press F1 for the launcher.");
+      Notify(L"Settings has the theme, network and install tools.");
+    } else {
+      Notify(L"HyNIX " HYNIX_VERSION L" is ready.");
+    }
+  }
+
   return TRUE;
 }
 
@@ -3458,7 +5342,16 @@ GuiRun(INT32 ForceScale)
 
   OpenTerm();
   PrintBanner();
-  Print(L"Desktop: F1 menu  F2 key-mouse  F3 next  F4 close  F10 exit\r\n");
+  Print(L"Desktop: F1 launcher  F2 key-mouse  F3 next  F4 close  F10 shell\r\n");
+
+  if (gBootUrl[0] != L'\0') {
+    CHAR16  Url[MAX_PATH];
+
+    StrCpyS(Url, MAX_PATH, gBootUrl);
+    gBootUrl[0] = L'\0';
+    OpenBrowser(Url);
+  }
+
   InvalAll();
 
   while (!gGuiQuit) {
@@ -3506,6 +5399,288 @@ GuiRun(INT32 ForceScale)
   OrigOut->EnableCursor(OrigOut, TRUE);
   OrigOut->SetAttribute(OrigOut, gAttr);
   OrigOut->ClearScreen(OrigOut);
+}
+
+STATIC
+VOID
+CmdBrowse(
+  CHAR16  *Args
+  )
+{
+  CHAR16  Url[MAX_PATH];
+  CHAR16  *C = Args;
+
+  if (!NextToken(&C, Url, MAX_PATH)) {
+    Print(L"Usage: BROWSE <http://address>\r\n");
+    Print(L"Example: BROWSE http://example.com/\r\n");
+    return;
+  }
+
+  if (gIdleHook == NULL) {
+    StrCpyS(gBootUrl, MAX_PATH, Url);
+    Print(L"Opening the desktop and loading %s...\r\n", Url);
+    GuiRun(0);
+    return;
+  }
+
+  OpenBrowser(Url);
+}
+
+STATIC
+VOID
+CmdNet(
+  CHAR16  *Args
+  )
+{
+  HYNETINFO  N;
+  CHAR16     Ip[24];
+
+  UNREFERENCED_PARAMETER(Args);
+
+  ConnectAllControllers();
+  gNetTryDhcp = TRUE;
+  NetQuery(&N);
+  gNetTryDhcp = FALSE;
+
+  Print(L"\r\nNetwork\r\n-------\r\n");
+  if (!N.Present) {
+    Print(L"  No UEFI network adapter found.\r\n");
+    Print(L"  USB net  : %u driver(s) ready\r\n", (UINT32)gUsbNetLoaded);
+    Print(L"  Drivers  : %u of 4 found in %s\r\n", (UINT32)gUsbNetLoaded, gUsbDrvDir);
+    Print(L"  Type USBINFO to list the USB devices the firmware sees.\r\n");
+    Print(L"  A Wi-Fi card needs a UEFI driver from the laptop maker.\r\n");
+    Print(L"  Connect a wired adapter, a USB Ethernet adapter, or a phone\r\n");
+    Print(L"  with USB tethering turned on.\r\n\r\n");
+    return;
+  }
+
+  NetMacText(N.Mac, Ip, sizeof(Ip));
+  Print(L"  Adapters : %u\r\n", (UINT32)N.Count);
+  Print(L"  USB net  : %u driver(s) ready\r\n", (UINT32)gUsbNetLoaded);
+  Print(L"  MAC      : %s\r\n", Ip);
+  Print(L"  Link     : %s\r\n", N.LinkUp ? L"up" : L"down");
+
+  if (N.HasIp) {
+    NetIpText(&N.Ip, Ip, sizeof(Ip));
+    Print(L"  IPv4     : %s\r\n", Ip);
+  } else {
+    Print(L"  IPv4     : not configured by the firmware\r\n");
+  }
+
+  Print(L"  Mode     : %s\r\n", (N.Policy == Ip4Config2PolicyDhcp) ? L"DHCP" : L"Static");
+
+  if (N.DnsCount > 0) {
+    NetIpText(&N.Dns[0], Ip, sizeof(Ip));
+    Print(L"  DNS      : %s\r\n", Ip);
+  } else {
+    Print(L"  DNS      : not set by the firmware (BROWSE uses 8.8.8.8)\r\n");
+  }
+
+  Print(L"\r\n  The desktop Network app shows the same data.\r\n");
+  Print(L"  BROWSE <url> opens the browser.\r\n\r\n");
+}
+
+STATIC
+VOID
+CmdUsbInfo(
+  CHAR16  *Args
+  )
+{
+  UNREFERENCED_PARAMETER(Args);
+
+  ConnectAllControllers();
+  NetUsbInfo();
+  Print(L"  Type NET to see the network state.\r\n\r\n");
+}
+
+STATIC
+VOID
+CmdSettings(
+  CHAR16  *Args
+  )
+{
+  UNREFERENCED_PARAMETER(Args);
+
+  if (gIdleHook == NULL) {
+    Print(L"Start the desktop first: type GUI, then F1 > Settings.\r\n");
+    return;
+  }
+  OpenSettings();
+}
+
+STATIC
+VOID
+CmdMonitor(
+  CHAR16  *Args
+  )
+{
+  UNREFERENCED_PARAMETER(Args);
+
+  if (gIdleHook == NULL) {
+    Print(L"Start the desktop first: type GUI, then F1 > System Monitor.\r\n");
+    return;
+  }
+  OpenMonitor();
+}
+
+STATIC
+VOID
+CmdOpen(
+  CHAR16  *Args
+  )
+{
+  CHAR16  App[24];
+  CHAR16  Url[MAX_PATH];
+  CHAR16  *C = Args;
+
+  if (!NextToken(&C, App, 24)) {
+    Print(L"Usage: OPEN <app> [url]\r\n");
+    Print(L"Apps: terminal files notepad calculator settings monitor browser network install about\r\n");
+    return;
+  }
+
+  if (gIdleHook == NULL) {
+    Print(L"Start the desktop first: type GUI.\r\n");
+    return;
+  }
+
+  if (SameText(App, L"terminal") || SameText(App, L"term")) {
+    MenuAction(0);
+  } else if (SameText(App, L"files")) {
+    MenuAction(1);
+  } else if (SameText(App, L"notepad") || SameText(App, L"note")) {
+    MenuAction(2);
+  } else if (SameText(App, L"calculator") || SameText(App, L"calc")) {
+    MenuAction(3);
+  } else if (SameText(App, L"settings")) {
+    MenuAction(5);
+  } else if (SameText(App, L"monitor")) {
+    MenuAction(6);
+  } else if (SameText(App, L"browser")) {
+    if (NextToken(&C, Url, MAX_PATH)) {
+      OpenBrowser(Url);
+    } else {
+      OpenBrowser(NULL);
+    }
+  } else if (SameText(App, L"network") || SameText(App, L"net")) {
+    MenuAction(8);
+  } else if (SameText(App, L"install") || SameText(App, L"installer")) {
+    MenuAction(9);
+  } else if (SameText(App, L"about")) {
+    MenuAction(10);
+  } else {
+    Print(L"Unknown app: %s\r\n", App);
+    return;
+  }
+
+  InvalAll();
+}
+
+STATIC
+VOID
+CmdClose(
+  CHAR16  *Args
+  )
+{
+  CHAR16  App[24];
+  CHAR16  *C = Args;
+  INT32   Slot;
+  INT32   I;
+  WTYPE   Type;
+
+  if (gIdleHook == NULL) {
+    Print(L"Start the desktop first: type GUI.\r\n");
+    return;
+  }
+
+  if (!NextToken(&C, App, 24)) {
+    Slot = FocusSlot();
+    if (Slot < 0) {
+      Print(L"No window is open.\r\n");
+      return;
+    }
+    CloseWin(Slot);
+    return;
+  }
+
+  if (SameText(App, L"all")) {
+    for (I = GUI_MAX_WINS - 1; I >= 0; I--) {
+      if (gWins[I].Used) {
+        CloseWin(I);
+      }
+    }
+    return;
+  }
+
+  if (SameText(App, L"terminal") || SameText(App, L"term")) {
+    Type = W_TERM;
+  } else if (SameText(App, L"files")) {
+    Type = W_FILES;
+  } else if (SameText(App, L"notepad") || SameText(App, L"note")) {
+    Type = W_NOTE;
+  } else if (SameText(App, L"calculator") || SameText(App, L"calc")) {
+    Type = W_CALC;
+  } else if (SameText(App, L"settings")) {
+    Type = W_SETTINGS;
+  } else if (SameText(App, L"monitor")) {
+    Type = W_MONITOR;
+  } else if (SameText(App, L"browser")) {
+    Type = W_BROWSER;
+  } else if (SameText(App, L"network") || SameText(App, L"net")) {
+    Type = W_NET;
+  } else if (SameText(App, L"install") || SameText(App, L"installer")) {
+    Type = W_INSTALL;
+  } else if (SameText(App, L"about")) {
+    Type = W_ABOUT;
+  } else {
+    Print(L"Unknown app: %s\r\n", App);
+    return;
+  }
+
+  Slot = FindWin(Type);
+  if (Slot < 0) {
+    Print(L"That window is not open.\r\n");
+    return;
+  }
+  CloseWin(Slot);
+}
+
+STATIC
+VOID
+CmdWindows(
+  CHAR16  *Args
+  )
+{
+  INT32   I;
+  INT32   Slot;
+  INT32   Focus = FocusSlot();
+  CHAR16  Tmp[MAX_PATH + 24];
+  UINTN   Shown = 0;
+
+  UNREFERENCED_PARAMETER(Args);
+
+  if (gIdleHook == NULL) {
+    Print(L"Start the desktop first: type GUI.\r\n");
+    return;
+  }
+
+  Print(L"\r\nOpen windows\r\n------------\r\n");
+  for (I = 0; I < (INT32)gWinCount; I++) {
+    Slot = gOrder[I];
+    if (!gWins[Slot].Used) {
+      continue;
+    }
+    Print(L"  %u  %-20s %s%s\r\n",
+          (UINT32)(Slot + 1),
+          WinTitle(Slot, Tmp, sizeof(Tmp)),
+          (Slot == Focus) ? L"*" : L" ",
+          gWins[Slot].Minimized ? L" (minimized)" : L"");
+    Shown++;
+  }
+  if (Shown == 0) {
+    Print(L"  (none)\r\n");
+  }
+  Print(L"\r\n  * = focused window.  OPEN <app> opens, CLOSE <app> closes.\r\n\r\n");
 }
 
 STATIC

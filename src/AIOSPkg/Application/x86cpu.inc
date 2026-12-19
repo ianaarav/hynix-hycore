@@ -1,6 +1,6 @@
 //
 // =====================================================================
-//  AIOS DOS emulator - x86 CPU core (real mode, 8086 / 186 / 286)
+//  HyNIX DOS emulator - x86 CPU core (real mode, 8086 / 186 / 286)
 //
 //  Host-agnostic: needs only the basic types (UINT8/16/32, INT8/16,
 //  UINTN, BOOLEAN, STATIC, VOID) and the host hooks declared below.

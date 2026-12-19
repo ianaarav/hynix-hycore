@@ -1,9 +1,9 @@
 [Defines]
   INF_VERSION    = 0x00010005
-  BASE_NAME      = AIOS
+  BASE_NAME      = HyNIX
   FILE_GUID      = 2F8A4A4D-3E7D-4C2D-9E91-8D3B7A6C5F20
   MODULE_TYPE    = UEFI_APPLICATION
-  VERSION_STRING = 0.70
+    VERSION_STRING                 = 1.21
   ENTRY_POINT    = UefiMain
 
 [Sources]
@@ -22,6 +22,14 @@
   UefiBootServicesTableLib
   UefiRuntimeServicesTableLib
 
+#
+# main.c provides its own memset/memcpy (UEFI has no C library), and the
+# MSVC linker refuses compiler helper functions when /GL codegen is on
+# (C2268), so whole-program optimisation is off for this module.
+#
+[BuildOptions]
+  MSFT:*_*_X64_CC_FLAGS = /GL-
+
 [Protocols]
   gEfiLoadedImageProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
@@ -30,11 +38,16 @@
   gEfiSimplePointerProtocolGuid
   gEfiAbsolutePointerProtocolGuid
   gEfiCpuIo2ProtocolGuid
+  gEfiPciRootBridgeIoProtocolGuid
   gEfiSimpleTextInputExProtocolGuid
+  gEfiSimpleNetworkProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiIp4Config2ProtocolGuid
+  gEfiDns4ProtocolGuid
+  gEfiTcp4ProtocolGuid
+  gEfiTcp4ServiceBindingProtocolGuid
 
 [Guids]
   gEfiFileInfoGuid
   gEfiFileSystemInfoGuid
-
-[BuildOptions]
-  MSFT:*_*_*_CC_FLAGS = /GL-
+  gEfiGlobalVariableGuid

@@ -1,6 +1,6 @@
 //
 // =====================================================================
-//  AIOS DOS emulator - software BIOS, XMS memory manager, boot logic
+//  HyNIX DOS emulator - software BIOS, XMS memory manager, boot logic
 //  (host-agnostic; include after x86cpu.inc)
 //
 //  BIOS services are "high-level emulated": the interrupt vectors point

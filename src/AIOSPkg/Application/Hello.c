@@ -1,6 +1,6 @@
 /*
- * HELLO - a tiny sample program for AIOS.
- * Build it, copy HELLO.efi next to AIOS, then type:  hello your name
+ * HELLO - a tiny sample program for HyNIX.
+ * Build it, copy HELLO.efi next to HyNIX, then type:  hello your name
  */
 
 #include <Uefi.h>
@@ -24,7 +24,7 @@ UefiMain (
     }
   }
 
-  Print (L"\r\nHello from a program running on AIOS!\r\n");
+  Print (L"\r\nHello from a program running on HyNIX!\r\n");
   if (Args != NULL && Args[0] != L'\0') {
     Print (L"You gave me these arguments: %s\r\n", Args);
   } else {

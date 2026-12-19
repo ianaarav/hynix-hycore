@@ -1,21 +1,21 @@
 /*
- * AIOS 0.6.0 - a modern take on MS-DOS, running as a UEFI application.
+ * HyNIX 1.2.1 - the HyperTract operating system (formerly AIOS), as a UEFI
+ * application.
  *
- * New in 0.6.0:
- *   - GUI: a desktop with windows, mouse, taskbar and start menu (type GUI).
- *     Apps: Terminal (the real shell), Files, Notepad, System Info.
+ * New in 1.0.0:
+ *   - New name and identity: HyNIX (the OS) and HyCORE (the shell).
+ *   - Graphical boot splash with a progress bar.
+ *   - Redesigned desktop: dark chrome, new taskbar, start menu and
+ *     launcher with type-to-search, notification centre, clock, toasts.
+ *   - New apps: Settings (control panel), System Monitor, Browser,
+ *     Network Status, and a HyNIX installer.
+ *   - Network support through the UEFI stack: adapter and link state,
+ *     IPv4 address, DNS lookup and HTTP for the browser.
+ *   - Safe installer: copies files to one partition you choose and can
+ *     add a UEFI boot entry. It never formats or deletes anything.
  *
- * From 0.5.0:
- *   - "Did you mean?" for mistyped commands and file names
- *   - Tab completion for commands and files (press Tab again to cycle)
- *   - Drive letters: C:, D:, E: ... for every file system UEFI can see
- *     (USB sticks, internal HDD/SSD partitions); type "D:" to switch
- *   - VOL (list drives) and DISKS (list physical disks)
- *   - REN (rename) and RUN (start any .EFI program, or just type its name)
- *   - Cross-drive paths:  COPY C:\a.txt D:\backup\a.txt
- *
- * From 0.4.0: line editor, history, DIR/CD/TYPE/MKDIR/DEL/COPY/TOUCH/INFO/PWD,
- * COLOR, MEM, REBOOT, SHUTDOWN, table-driven commands.
+ * From 0.8.0: HyCORE shell, DOS emulator, GUI with Terminal, Files,
+ * Notepad, Calculator and System Info.
  */
 
 #include <Uefi.h>
@@ -35,12 +35,15 @@
 #include <Protocol/SimplePointer.h>
 #include <Protocol/AbsolutePointer.h>
 #include <Protocol/CpuIo2.h>
+#include <Protocol/PciRootBridgeIo.h>
 #include <Guid/FileInfo.h>
 #include <Guid/FileSystemInfo.h>
 
 //
 // The Microsoft compiler sometimes turns simple loops into calls to
 // memset/memcpy. UEFI has no C library, so provide them (VS builds only).
+// The volatile loops keep the compiler from turning these back into
+// calls to the very functions they implement.
 //
 #if defined (_MSC_VER)
 VOID *
@@ -81,7 +84,10 @@ memcpy (
 #define UNREFERENCED_PARAMETER(P)  ((VOID)(P))
 #endif
 
-#define AIOS_VERSION  L"0.7.0"
+#define HYNIX_VERSION   L"1.2.1"
+#define HYCORE_VERSION  L"0.9.3"
+#define HYNIX_VERSION_A  "1.2.1"
+#define HYCORE_VERSION_A "0.9.3"
 #define INPUT_SIZE    128
 #define MAX_PATH      260
 #define MAX_COMP      64
@@ -127,6 +133,8 @@ typedef struct {
 } COMMAND;
 
 STATIC VOID CmdHelp(CHAR16 *Args);
+STATIC VOID CmdScript(CHAR16 *Args);
+STATIC BOOLEAN WinRunFile(CONST CHAR16 *Path, CONST CHAR16 *Args);
 STATIC VOID RunCommand(CHAR16 *Line);
 STATIC VOID ReadCommandLine(CHAR16 *Buf, UINTN Size);
 STATIC VOID AddHistory(CONST CHAR16 *Line);
@@ -620,7 +628,7 @@ BOOLEAN
 NeedVolume(VOID)
 {
   if (gVolCount == 0) {
-    Print(L"AIOS: No file system available.\r\n");
+    Print(L"HyNIX: No file system available.\r\n");
     return FALSE;
   }
   return TRUE;
@@ -757,7 +765,8 @@ VOID
 CmdVer(CHAR16 *Args)
 {
   UNREFERENCED_PARAMETER(Args);
-  Print(L"AIOS version %s\r\n", AIOS_VERSION);
+  Print(L"HyNIX version %s\r\n", HYNIX_VERSION);
+  Print(L"HyCORE shell version %s\r\n", HYCORE_VERSION);
 }
 
 STATIC
@@ -765,9 +774,18 @@ VOID
 CmdAbout(CHAR16 *Args)
 {
   UNREFERENCED_PARAMETER(Args);
-  Print(L"\r\nAIOS - A personal operating system project\r\n");
-  Print(L"Modern, fast, and DOS-friendly.\r\n");
-  Print(L"Currently running as a UEFI application, built with EDK II.\r\n\r\n");
+  Print(L"\r\nHyNIX %s - the HyperTract operating system\r\n", HYNIX_VERSION);
+  Print(L"HyCORE shell %s\r\n", HYCORE_VERSION);
+  Print(L"Formerly known as AIOS.\r\n");
+  Print(L"HyCORE shell, graphical desktop, browser and DOS emulator.\r\n");
+  Print(L"Runs as a UEFI application, built with EDK II.\r\n\r\n");
+  Print(L"Copyright (C) 2026 HyperTract. All rights reserved.\r\n");
+  Print(L"HyNIX is a software product developed by HyperTract. The HyNIX name,\r\n");
+  Print(L"branding, interface and associated original materials are the property\r\n");
+  Print(L"of HyperTract, except for third-party components, which remain subject\r\n");
+  Print(L"to their respective licenses.\r\n\r\n");
+  Print(L"HyperTract(TM) is a trademark of HyperTract. All rights reserved.\r\n");
+  Print(L"(C) 2026 HyperTract. All rights reserved.\r\n\r\n");
 }
 
 STATIC
@@ -786,7 +804,7 @@ CmdTime(CHAR16 *Args)
   UNREFERENCED_PARAMETER(Args);
 
   if (EFI_ERROR(gRT->GetTime(&Time, NULL))) {
-    Print(L"AIOS: Could not read system time.\r\n");
+    Print(L"HyNIX: Could not read system time.\r\n");
     return;
   }
 
@@ -807,7 +825,7 @@ CmdDate(CHAR16 *Args)
   UNREFERENCED_PARAMETER(Args);
 
   if (EFI_ERROR(gRT->GetTime(&Time, NULL))) {
-    Print(L"AIOS: Could not read system date.\r\n");
+    Print(L"HyNIX: Could not read system date.\r\n");
     return;
   }
 
@@ -841,7 +859,7 @@ VOID
 CmdExit(CHAR16 *Args)
 {
   UNREFERENCED_PARAMETER(Args);
-  Print(L"Leaving AIOS...\r\n");
+  Print(L"Leaving HyNIX...\r\n");
   gExit = TRUE;
 }
 
@@ -907,7 +925,7 @@ CmdColor(CHAR16 *Args)
   Fg = HexDigit(Arg[1]);
 
   if (Bg > 7 || Fg > 0xF) {
-    Print(L"AIOS: Invalid color. Background must be 0-7, foreground 0-F.\r\n");
+    Print(L"HyNIX: Invalid color. Background must be 0-7, foreground 0-F.\r\n");
     return;
   }
 
@@ -934,7 +952,7 @@ CmdMem(CHAR16 *Args)
 
   Status = gBS->GetMemoryMap(&MapSize, NULL, &MapKey, &DescSize, &DescVer);
   if (Status != EFI_BUFFER_TOO_SMALL) {
-    Print(L"AIOS: Could not query memory map.\r\n");
+    Print(L"HyNIX: Could not query memory map.\r\n");
     return;
   }
 
@@ -942,14 +960,14 @@ CmdMem(CHAR16 *Args)
 
   Status = gBS->AllocatePool(EfiBootServicesData, MapSize, (VOID **)&Map);
   if (EFI_ERROR(Status)) {
-    Print(L"AIOS: Out of memory.\r\n");
+    Print(L"HyNIX: Out of memory.\r\n");
     return;
   }
 
   Status = gBS->GetMemoryMap(&MapSize, Map, &MapKey, &DescSize, &DescVer);
   if (EFI_ERROR(Status)) {
     gBS->FreePool(Map);
-    Print(L"AIOS: Could not read memory map.\r\n");
+    Print(L"HyNIX: Could not read memory map.\r\n");
     return;
   }
 
@@ -1275,7 +1293,7 @@ CmdCopy(CHAR16 *Args)
   }
 
   if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, 4096, &Buf))) {
-    Print(L"AIOS: Out of memory.\r\n");
+    Print(L"HyNIX: Out of memory.\r\n");
     In->Close(In);
     OutFile->Close(OutFile);
     return;
@@ -1461,7 +1479,7 @@ CmdRen(CHAR16 *Args)
   if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, NewSize, (VOID **)&NewInfo))) {
     gBS->FreePool(Info);
     File->Close(File);
-    Print(L"AIOS: Out of memory.\r\n");
+    Print(L"HyNIX: Out of memory.\r\n");
     return;
   }
 
@@ -1692,13 +1710,28 @@ TryRunProgram(CONST CHAR16 *Name, CHAR16 *Args)
     return TRUE;
   }
 
+  // A .HYS file is a HyNIX script (one command per line).
+  StrCpyS(Alt, MAX_PATH, Name);
+  if (!HasExtension(Name, L".HYS")) {
+    StrCatS(Alt, MAX_PATH, L".HYS");
+  }
+  if (FileExists(Alt)) {
+    CmdScript(Alt);
+    return TRUE;
+  }
+
   for (I = 0; I < 3; I++) {
     StrCpyS(Alt, MAX_PATH, Name);
     if (!HasExtension(Name, Foreign[I])) {
       StrCatS(Alt, MAX_PATH, Foreign[I]);
     }
     if (FileExists(Alt)) {
-      Print(L"%s is a DOS/Windows program. AIOS can only run .EFI programs so far.\r\n", Alt);
+      if (I == 0) {
+        // .EXE: try the HyNIX Windows subsystem layer (64-bit PE).
+        WinRunFile(Alt, Args);
+        return TRUE;
+      }
+      Print(L"%s is a DOS program. HyNIX cannot run DOS programs directly yet.\r\n", Alt);
       return TRUE;
     }
   }
@@ -1744,8 +1777,531 @@ CmdRun(CHAR16 *Args)
   }
 }
 
+//
+// Order matters: the network and installer helpers come first, then the
+// desktop (which uses them), then the boot splash (which uses the font),
+// then the Windows subsystem layer, then the DOS emulator.
+//
+#include "net.inc"
+#include "install.inc"
 #include "gui.inc"
+#include "boot.inc"
+#include "winlayer.inc"
+#include "wifi.inc"
 #include "dos.inc"
+
+//
+// ---------------------------------------------------------------
+// Plain-text files, boot log, settings, snapshots and scripts
+// ---------------------------------------------------------------
+//
+STATIC
+BOOLEAN
+EnsureDirPath(
+  CONST CHAR16  *Path
+  )
+{
+  EFI_FILE_PROTOCOL  *D = NULL;
+
+  if (gVolCount == 0) {
+    return FALSE;
+  }
+  if (!EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &D, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0))) {
+    D->Close(D);
+    return TRUE;
+  }
+  if (EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &D, (CHAR16 *)Path,
+                                    EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE,
+                                    EFI_FILE_DIRECTORY))) {
+    return FALSE;
+  }
+  D->Close(D);
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+WriteTextFile(
+  CONST CHAR16  *Path,
+  CONST CHAR8   *Text,
+  UINTN         Len
+  )
+{
+  EFI_FILE_PROTOCOL  *F = NULL;
+  UINTN              Size;
+
+  if (gVolCount == 0) {
+    return FALSE;
+  }
+  if (!EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &F, (CHAR16 *)Path,
+                                     EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) {
+    F->Delete(F);
+  }
+  if (EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &F, (CHAR16 *)Path,
+                                    EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+    return FALSE;
+  }
+  Size = Len;
+  if (EFI_ERROR(F->Write(F, &Size, (VOID *)Text))) {
+    F->Close(F);
+    return FALSE;
+  }
+  F->Flush(F);
+  F->Close(F);
+  return TRUE;
+}
+
+STATIC
+BOOLEAN
+ReadTextFile(
+  CONST CHAR16  *Path,
+  CHAR8         *Buf,
+  UINTN         BufSize,
+  UINTN         *OutLen
+  )
+{
+  EFI_FILE_PROTOCOL  *F = NULL;
+  UINTN              Size;
+
+  if (gVolCount == 0) {
+    return FALSE;
+  }
+  if (EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &F, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0))) {
+    return FALSE;
+  }
+  Size = BufSize;
+  if (EFI_ERROR(F->Read(F, &Size, Buf))) {
+    F->Close(F);
+    return FALSE;
+  }
+  F->Close(F);
+  *OutLen = Size;
+  return TRUE;
+}
+
+STATIC
+VOID
+WriteBootLog(
+  VOID
+  )
+{
+  CHAR8     Text[256];
+  UINTN     Len;
+  EFI_TIME  Tm;
+
+  if (gVolCount == 0) {
+    return;
+  }
+  SettingsEnsureDir();
+  Len = (UINTN)AsciiSPrint(
+                  Text,
+                  sizeof(Text),
+                  "HyNIX %a boot log\r\nHyCORE %a\r\ndrives=%u\r\nusbnet=%u\r\nsplash=%a\r\nfastboot=%a\r\n",
+                  HYNIX_VERSION_A,
+                  HYCORE_VERSION_A,
+                  (UINT32)gVolCount,
+                  (UINT32)gUsbNetLoaded,
+                  gCfg.FastBoot ? "off" : "on",
+                  gCfg.FastBoot ? "on" : "off"
+                  );
+  if (!EFI_ERROR(gRT->GetTime(&Tm, NULL))) {
+    Len += (UINTN)AsciiSPrint(
+                    Text + Len,
+                    sizeof(Text) - Len,
+                    "time=%04u-%02u-%02u %02u:%02u:%02u\r\n",
+                    (UINT32)Tm.Year,
+                    (UINT32)Tm.Month,
+                    (UINT32)Tm.Day,
+                    (UINT32)Tm.Hour,
+                    (UINT32)Tm.Minute,
+                    (UINT32)Tm.Second
+                    );
+  }
+  WriteTextFile(L"\\EFI\\HyNIX\\BOOT.LOG", Text, Len);
+}
+
+//
+// SCRIPT <file>  - run one command per line from a text file.
+// Lines that start with ; or # or REM are comments.  @ECHO OFF hides
+// the echoed commands.
+//
+STATIC
+VOID
+CmdScript(
+  CHAR16  *Args
+  )
+{
+  CHAR16  Arg[MAX_PATH];
+  CHAR16  Line[INPUT_SIZE];
+  CHAR16  *C = Args;
+  CHAR8   Buf[4096];
+  UINTN   Len = 0;
+  UINTN   I;
+  UINTN   O = 0;
+  BOOLEAN Echo = TRUE;
+
+  if (!NextToken(&C, Arg, MAX_PATH)) {
+    Print(L"Usage: SCRIPT <file>   (one command per line; ; or REM is a comment)\r\n");
+    return;
+  }
+  if (!NeedVolume()) {
+    return;
+  }
+  if (!ReadTextFile(Arg, Buf, sizeof(Buf) - 1, &Len)) {
+    NotFound(Arg);
+    return;
+  }
+  Buf[Len] = 0;
+
+  for (I = 0; I <= Len; I++) {
+    CHAR8  Ch = (I < Len) ? Buf[I] : '\n';
+
+    if (Ch == '\r') {
+      continue;
+    }
+    if (Ch != '\n') {
+      if (O < INPUT_SIZE - 1) {
+        Line[O++] = (CHAR16)Ch;
+      }
+      continue;
+    }
+
+    Line[O] = L'\0';
+    O = 0;
+
+    {
+      CHAR16  *P = Line;
+
+      while (*P == L' ' || *P == L'\t') {
+        P++;
+      }
+      if (*P == L'\0' || *P == L';' || *P == L'#') {
+        continue;
+      }
+      if (PrefixMatch(P, L"REM ") || SameText(P, L"REM")) {
+        continue;
+      }
+      if (*P == L'@') {
+        if (PrefixMatch(P, L"@ECHO OFF")) {
+          Echo = FALSE;
+        } else if (PrefixMatch(P, L"@ECHO ON")) {
+          Echo = TRUE;
+        }
+        continue;
+      }
+      if (SameText(P, L"ECHO OFF")) {
+        Echo = FALSE;
+        continue;
+      }
+      if (SameText(P, L"ECHO ON")) {
+        Echo = TRUE;
+        continue;
+      }
+      if (Echo) {
+        Print(L"> %s\r\n", P);
+      }
+      RunCommand(P);
+    }
+  }
+}
+
+//
+// CONFIG  - show or change the plain-text settings file.
+//
+STATIC
+VOID
+CmdConfig(
+  CHAR16  *Args
+  )
+{
+  CHAR16   Tok[24];
+  CHAR16   Key[24];
+  CHAR16   Val[24];
+  CHAR16   *C = Args;
+  BOOLEAN  Changed = FALSE;
+
+  if (!NextToken(&C, Tok, 24)) {
+    Print(L"\r\nHyNIX settings  (\\EFI\\HyNIX\\HYNIX.CFG)\r\n");
+    Print(L"---------------------------------------\r\n");
+    Print(L"  theme     = %s\r\n", gCfg.Dark ? L"dark" : L"light");
+    Print(L"  wallpaper = %s\r\n", gWallNames[gCfg.Wall & 3]);
+    Print(L"  accent    = %s\r\n", gAccentNames[gCfg.Accent & 3]);
+    Print(L"  seconds   = %s\r\n", gCfg.Seconds ? L"on" : L"off");
+    Print(L"  alerts    = %s\r\n", gCfg.Notif ? L"on" : L"off");
+    Print(L"  fastboot  = %s\r\n", gCfg.FastBoot ? L"on" : L"off");
+    Print(L"\r\n  CONFIG SET <key> <value>   e.g. CONFIG SET theme light\r\n");
+    Print(L"  CONFIG RESET               restore the defaults\r\n\r\n");
+    return;
+  }
+
+  if (SameText(Tok, L"RESET")) {
+    gCfg.Dark = TRUE;
+    gCfg.Wall = 0;
+    gCfg.Accent = 0;
+    gCfg.Seconds = TRUE;
+    gCfg.Notif = TRUE;
+    gCfg.FastBoot = FALSE;
+    Changed = TRUE;
+  } else if (SameText(Tok, L"SET")) {
+    if (!NextToken(&C, Key, 24) || !NextToken(&C, Val, 24)) {
+      Print(L"Usage: CONFIG SET <key> <value>\r\n");
+      return;
+    }
+    if (SameText(Key, L"theme") || SameText(Key, L"dark")) {
+      gCfg.Dark = (BOOLEAN)(SameText(Val, L"dark") || SameText(Val, L"1") || SameText(Val, L"on") || SameText(Val, L"true"));
+      Changed = TRUE;
+    } else if (SameText(Key, L"wallpaper") || SameText(Key, L"wall")) {
+      if (SameText(Val, L"aurora")) {
+        gCfg.Wall = 0;
+      } else if (SameText(Val, L"slate")) {
+        gCfg.Wall = 1;
+      } else if (SameText(Val, L"midnight")) {
+        gCfg.Wall = 2;
+      } else if (Val[0] >= L'0' && Val[0] <= L'2' && Val[1] == L'\0') {
+        gCfg.Wall = (INT32)(Val[0] - L'0');
+      } else {
+        Print(L"Wallpaper must be aurora, slate, midnight or 0-2.\r\n");
+        return;
+      }
+      Changed = TRUE;
+    } else if (SameText(Key, L"accent")) {
+      if (SameText(Val, L"teal")) {
+        gCfg.Accent = 0;
+      } else if (SameText(Val, L"blue")) {
+        gCfg.Accent = 1;
+      } else if (SameText(Val, L"violet")) {
+        gCfg.Accent = 2;
+      } else if (SameText(Val, L"amber")) {
+        gCfg.Accent = 3;
+      } else if (Val[0] >= L'0' && Val[0] <= L'3' && Val[1] == L'\0') {
+        gCfg.Accent = (INT32)(Val[0] - L'0');
+      } else {
+        Print(L"Accent must be teal, blue, violet, amber or 0-3.\r\n");
+        return;
+      }
+      Changed = TRUE;
+    } else if (SameText(Key, L"seconds")) {
+      gCfg.Seconds = (BOOLEAN)(SameText(Val, L"on") || SameText(Val, L"1") || SameText(Val, L"true"));
+      Changed = TRUE;
+    } else if (SameText(Key, L"alerts")) {
+      gCfg.Notif = (BOOLEAN)(SameText(Val, L"on") || SameText(Val, L"1") || SameText(Val, L"true"));
+      Changed = TRUE;
+    } else if (SameText(Key, L"fastboot")) {
+      gCfg.FastBoot = (BOOLEAN)(SameText(Val, L"on") || SameText(Val, L"1") || SameText(Val, L"true"));
+      Changed = TRUE;
+    } else {
+      Print(L"Unknown setting: %s\r\n", Key);
+      return;
+    }
+  } else {
+    Print(L"Usage: CONFIG [SET <key> <value> | RESET]\r\n");
+    return;
+  }
+
+  if (Changed) {
+    SettingsSave();
+    if (gIdleHook != NULL) {
+      ApplyTheme();
+      InvalAll();
+    }
+    Print(L"Settings saved to \\EFI\\HyNIX\\HYNIX.CFG\r\n");
+  }
+}
+
+STATIC
+VOID
+CmdLog(
+  CHAR16  *Args
+  )
+{
+  UNREFERENCED_PARAMETER(Args);
+
+  Print(L"\r\nBoot log  (\\EFI\\HyNIX\\BOOT.LOG)\r\n");
+  Print(L"--------------------------------\r\n");
+  CmdType(L"\\EFI\\HyNIX\\BOOT.LOG");
+}
+
+STATIC
+BOOLEAN
+SnapNameOk(
+  CONST CHAR16  *S
+  )
+{
+  UINTN  I;
+
+  if (S[0] == L'\0') {
+    return FALSE;
+  }
+  for (I = 0; S[I] != L'\0'; I++) {
+    CHAR16  C = S[I];
+
+    if (!((C >= L'a' && C <= L'z') || (C >= L'A' && C <= L'Z') ||
+          (C >= L'0' && C <= L'9') || C == L'_' || C == L'-')) {
+      return FALSE;
+    }
+  }
+  return TRUE;
+}
+
+//
+// SNAPSHOT  - save, list, restore or delete a copy of the settings file.
+//
+STATIC
+VOID
+CmdSnapshot(
+  CHAR16  *Args
+  )
+{
+  CHAR16             Tok[24];
+  CHAR16             Name[40];
+  CHAR16             Path[MAX_PATH];
+  CHAR16             *C = Args;
+  CHAR8              Buf[512];
+  UINTN              Len = 0;
+  EFI_FILE_PROTOCOL  *F = NULL;
+
+  if (!NextToken(&C, Tok, 24)) {
+    Print(L"Usage: SNAPSHOT SAVE [name] | LIST | RESTORE <name> | DELETE <name>\r\n");
+    return;
+  }
+  if (!NeedVolume()) {
+    return;
+  }
+
+  if (SameText(Tok, L"LIST")) {
+    Print(L"\r\nSnapshots  (\\EFI\\HyNIX\\SNAP)\r\n");
+    Print(L"-------------------------------\r\n");
+    if (!EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &F, L"\\EFI\\HyNIX\\SNAP", EFI_FILE_MODE_READ, 0))) {
+      UINT64         B[128];
+      EFI_FILE_INFO  *I = (EFI_FILE_INFO *)B;
+      UINTN          Size;
+      UINTN          Count = 0;
+
+      for (;;) {
+        Size = sizeof(B);
+        if (EFI_ERROR(F->Read(F, &Size, B)) || Size == 0) {
+          break;
+        }
+        if (StrCmp(I->FileName, L".") == 0 || StrCmp(I->FileName, L"..") == 0) {
+          continue;
+        }
+        Print(L"  %s\r\n", I->FileName);
+        Count++;
+      }
+      F->Close(F);
+      if (Count == 0) {
+        Print(L"  (none)\r\n");
+      }
+    } else {
+      Print(L"  (none)\r\n");
+    }
+    Print(L"\r\n");
+    return;
+  }
+
+  if (SameText(Tok, L"SAVE")) {
+    if (!NextToken(&C, Name, 40)) {
+      StrCpyS(Name, 40, L"last");
+    }
+    if (!SnapNameOk(Name)) {
+      Print(L"Name may use letters, digits, _ and - only.\r\n");
+      return;
+    }
+    SettingsEnsureDir();
+    EnsureDirPath(L"\\EFI\\HyNIX\\SNAP");
+    SettingsSave();
+    if (!ReadTextFile(L"\\EFI\\HyNIX\\HYNIX.CFG", Buf, sizeof(Buf), &Len)) {
+      Print(L"Could not read the settings file.\r\n");
+      return;
+    }
+    UnicodeSPrint(Path, sizeof(Path), L"\\EFI\\HyNIX\\SNAP\\%s.CFG", Name);
+    if (WriteTextFile(Path, Buf, Len)) {
+      Print(L"Snapshot saved: %s\r\n", Name);
+    } else {
+      Print(L"Could not write the snapshot.\r\n");
+    }
+    return;
+  }
+
+  if (SameText(Tok, L"RESTORE")) {
+    if (!NextToken(&C, Name, 40)) {
+      Print(L"Usage: SNAPSHOT RESTORE <name>\r\n");
+      return;
+    }
+    if (!SnapNameOk(Name)) {
+      Print(L"Name may use letters, digits, _ and - only.\r\n");
+      return;
+    }
+    UnicodeSPrint(Path, sizeof(Path), L"\\EFI\\HyNIX\\SNAP\\%s.CFG", Name);
+    if (!ReadTextFile(Path, Buf, sizeof(Buf), &Len)) {
+      Print(L"Snapshot not found: %s\r\n", Name);
+      return;
+    }
+    if (!WriteTextFile(L"\\EFI\\HyNIX\\HYNIX.CFG", Buf, Len)) {
+      Print(L"Could not restore the snapshot.\r\n");
+      return;
+    }
+    SettingsLoad();
+    if (gIdleHook != NULL) {
+      ApplyTheme();
+      InvalAll();
+    }
+    Print(L"Snapshot restored: %s\r\n", Name);
+    return;
+  }
+
+  if (SameText(Tok, L"DELETE")) {
+    if (!NextToken(&C, Name, 40)) {
+      Print(L"Usage: SNAPSHOT DELETE <name>\r\n");
+      return;
+    }
+    if (!SnapNameOk(Name)) {
+      Print(L"Name may use letters, digits, _ and - only.\r\n");
+      return;
+    }
+    UnicodeSPrint(Path, sizeof(Path), L"\\EFI\\HyNIX\\SNAP\\%s.CFG", Name);
+    if (EFI_ERROR(gVols[0].Root->Open(gVols[0].Root, &F, Path, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) {
+      Print(L"Snapshot not found: %s\r\n", Name);
+      return;
+    }
+    F->Delete(F);
+    Print(L"Snapshot deleted: %s\r\n", Name);
+    return;
+  }
+
+  Print(L"Usage: SNAPSHOT SAVE [name] | LIST | RESTORE <name> | DELETE <name>\r\n");
+}
+
+//
+// RECOVERY  - reset settings and show the recovery commands.
+//
+STATIC
+VOID
+CmdRecovery(
+  CHAR16  *Args
+  )
+{
+  UNREFERENCED_PARAMETER(Args);
+
+  gCfg.Dark = TRUE;
+  gCfg.Wall = 0;
+  gCfg.Accent = 0;
+  gCfg.Seconds = TRUE;
+  gCfg.Notif = TRUE;
+  gCfg.FastBoot = FALSE;
+  SettingsSave();
+  if (gIdleHook != NULL) {
+    ApplyTheme();
+    InvalAll();
+  }
+
+  Print(L"\r\nHyNIX recovery\r\n");
+  Print(L"--------------\r\n");
+  Print(L"  Settings reset to defaults.\r\n");
+  Print(L"  SNAPSHOT LIST shows saved settings; SNAPSHOT RESTORE <name> brings one back.\r\n");
+  Print(L"  CONFIG shows or changes settings. LOG shows the boot log.\r\n");
+  Print(L"  Drives: VOL lists them.  Desktop: GUI.  Shell help: HELP.\r\n\r\n");
+}
 
 //
 // ---------------------------------------------------------------
@@ -1757,9 +2313,9 @@ STATIC CONST COMMAND  gCommands[] = {
   { L"CLEAR",    CmdCls,      L"CLEAR, CLS, CLR",      L"Clear the screen"              },
   { L"CLS",      CmdCls,      NULL,                    NULL                             },
   { L"CLR",      CmdCls,      NULL,                    NULL                             },
-  { L"VER",      CmdVer,      L"VER, VERSION",         L"Show the AIOS version"         },
+  { L"VER",      CmdVer,      L"VER, VERSION",         L"Show the HyNIX version"         },
   { L"VERSION",  CmdVer,      NULL,                    NULL                             },
-  { L"ABOUT",    CmdAbout,    L"ABOUT",                L"About AIOS"                    },
+  { L"ABOUT",    CmdAbout,    L"ABOUT",                L"About HyNIX"                    },
   { L"ECHO",     CmdEcho,     L"ECHO <text>",          L"Print a message"               },
   { L"TIME",     CmdTime,     L"TIME",                 L"Show the system time"          },
   { L"DATE",     CmdDate,     L"DATE",                 L"Show the system date"          },
@@ -1785,8 +2341,26 @@ STATIC CONST COMMAND  gCommands[] = {
   { L"VOL",      CmdVol,      L"VOL",                  L"List drives (C:, D:, ...)"     },
   { L"DISKS",    CmdDisks,    L"DISKS",                L"List physical disks (HDD/SSD)" },
   { L"RUN",      CmdRun,      L"RUN <prog> [args]",    L"Start an .EFI program"         },
+  { L"WINRUN",   CmdWinRun,   L"WINRUN <file.exe> [args]", L"Run a Windows console program" },
+  { L"WINDRV",   CmdWinDrv,   L"WINDRV <file.sys>",      L"Check a Windows driver (.SYS) image" },
+  { L"WIFI",     CmdWifi,     L"WIFI [SCAN|PROBE|STATUS|FIRMWARE file]", L"Intel Wireless-AC 9462 Wi-Fi card" },
   { L"DOS",      CmdDos,      L"DOS <image> [image2]", L"Run DOS from a disk image (F12 exits)" },
   { L"GUI",      CmdGui,      L"GUI [1|2] [nops2]",    L"Start the desktop (F10 exits)" },
+  { L"NET",      CmdNet,      L"NET",                  L"Show network adapters and addresses" },
+  { L"NETWORK",  CmdNet,      NULL,                    NULL                             },
+  { L"USBINFO",  CmdUsbInfo,  L"USBINFO",              L"List USB devices and interfaces" },
+  { L"BROWSE",   CmdBrowse,   L"BROWSE <url>",         L"Open a page in the HyNIX browser" },
+  { L"INSTALL",  CmdInstall,  L"INSTALL [n]",          L"Install HyNIX to a partition"  },
+  { L"SETTINGS", CmdSettings, L"SETTINGS",             L"Open the control panel (desktop)" },
+  { L"MONITOR",  CmdMonitor,  L"MONITOR",              L"Open the System Monitor (desktop)" },
+  { L"OPEN",     CmdOpen,     L"OPEN <app> [url]",     L"Open an app in the desktop"    },
+  { L"CLOSE",    CmdClose,    L"CLOSE [app|all]",      L"Close a desktop window"        },
+  { L"WINDOWS",  CmdWindows,  L"WINDOWS",              L"List open desktop windows"     },
+  { L"SCRIPT",   CmdScript,   L"SCRIPT <file>",        L"Run commands from a text file" },
+  { L"CONFIG",   CmdConfig,   L"CONFIG [SET|RESET]",   L"Show or change settings"       },
+  { L"LOG",      CmdLog,      L"LOG",                  L"Show the boot log"             },
+  { L"SNAPSHOT", CmdSnapshot, L"SNAPSHOT <action> [name]", L"Save or restore settings"  },
+  { L"RECOVERY", CmdRecovery, L"RECOVERY",             L"Reset settings, recovery help"  },
   { L"COLOR",    CmdColor,    L"COLOR [bg fg]",        L"Set colors, e.g. COLOR 0A"     },
   { L"MEM",      CmdMem,      L"MEM",                  L"Show memory information"       },
   { L"HISTORY",  CmdHistory,  L"HISTORY",              L"Show command history"          },
@@ -1806,14 +2380,16 @@ CmdHelp(CHAR16 *Args)
 
   UNREFERENCED_PARAMETER(Args);
 
-  Print(L"\r\nAvailable AIOS commands:\r\n");
+  Print(L"\r\nAvailable HyNIX commands:\r\n");
   for (I = 0; I < COMMAND_COUNT; I++) {
     if (gCommands[I].Usage != NULL) {
       Print(L"  %-22s %s\r\n", gCommands[I].Usage, gCommands[I].Help);
     }
   }
   Print(L"\r\nDrives: type C:, D:, ... to switch.  Program: type its name (e.g. HELLO).\r\n");
-  Print(L"Desktop: type GUI (F1 = start menu, F10 = back to this shell).\r\n");
+  Print(L"Desktop: type GUI (F1 = launcher, F10 = back to this shell).\r\n");
+  Print(L"Network: NET shows adapters.  BROWSE <url> opens the browser in the desktop.\r\n");
+  Print(L"Install: INSTALL lists safe install targets (no formatting, no deleting).\r\n");
   Print(L"Keys: Tab = complete (again to cycle), Up/Down = history, Left/Right/Home/End = edit,\r\n");
   Print(L"      Esc = clear line.\r\n");
 }
@@ -2314,7 +2890,7 @@ PrintPrompt(VOID)
 {
   Print(L"\r\n");
   SetColor(FgAttr(EFI_LIGHTGREEN));
-  Print(L"AIOS ");
+  Print(L"HyNIX ");
   SetColor(FgAttr(EFI_YELLOW));
   Print(L"%c:%s", (gVolCount > 0) ? DriveLetter(gCur) : L'?', gCwd);
   SetColor(FgAttr(EFI_LIGHTGREEN));
@@ -2329,13 +2905,15 @@ PrintBanner(VOID)
   gST->ConOut->ClearScreen(gST->ConOut);
 
   SetColor(FgAttr(EFI_LIGHTCYAN));
-  Print(L"====================================\r\n");
-  Print(L"           Welcome to AIOS\r\n");
-  Print(L"====================================\r\n");
+  Print(L"  +--------------------------------------+\r\n");
+  Print(L"  |  H y N I X                          |\r\n");
+  Print(L"  |  the HyperTract operating system     |\r\n");
+  Print(L"  +--------------------------------------+\r\n");
   SetColor(gAttr);
-  Print(L"AIOS shell version %s\r\n", AIOS_VERSION);
-  Print(L"Type HELP to see available commands. Press Tab to complete.\r\n");
-  Print(L"%u drive(s) found. Type VOL to list them, DISKS for physical disks.\r\n", (UINT32)gVolCount);
+  Print(L"HyNIX %s - the HyperTract operating system (formerly AIOS)\r\n", HYNIX_VERSION);
+  Print(L"HyCORE shell %s. Type HELP for commands. Press Tab to complete.\r\n", HYCORE_VERSION);
+  Print(L"%u drive(s) found. VOL lists drives, DISKS lists physical disks.\r\n", (UINT32)gVolCount);
+  Print(L"Type GUI for the desktop, NET for network information.\r\n");
 
   if (gVolCount == 0) {
     SetColor(FgAttr(EFI_LIGHTRED));
@@ -2359,6 +2937,37 @@ UefiMain(
   gBS->SetWatchdogTimer(0, 0, 0, NULL);
 
   InitVolumes(ImageHandle);
+  SettingsLoad();
+
+  if (EFI_ERROR(gBS->LocateProtocol(&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&gGop))) {
+    gGop = NULL;
+  }
+
+  //
+  // Show the HyNIX splash before the shell.  The progress line follows
+  // the real boot steps.  Any key skips it, and fast boot skips it too.
+  //
+  if (!gCfg.FastBoot) {
+    BootSplashBegin();
+    BootSplashStep(20, L"Drives ready");
+  }
+
+  //
+  // Load the USB tethering drivers that ship next to HyNIX.EFI
+  // (RNDIS, CDC-ECM and CDC-NCM), then let them bind.
+  //
+  NetLoadUsbDrivers(ImageHandle);
+  if (!gCfg.FastBoot) {
+    BootSplashStep(60, L"USB network drivers");
+    BootSplashStep(85, L"Preparing the shell");
+  }
+
+  WriteBootLog();
+
+  if (!gCfg.FastBoot) {
+    BootSplashFinish();
+  }
+
   PrintBanner();
 
   while (!gExit) {

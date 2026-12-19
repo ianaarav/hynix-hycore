@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1 — Wi-Fi scan, firmware search and WINDRV diagnostics
+HyNIX 1.2.1 / HyCORE 0.9.3
+- PCI access now uses the UEFI PCI Root Bridge I/O protocol (ports 0xCF8/0xCFC as fallback) and walks every root bridge, bus, device and function
+- New `WIFI SCAN` command lists every PCI device (address, vendor:device, subsystem, revision, class), marks class 0x02 network controllers with `NETWORK` and known 9462 IDs with `[9462 ID]`
+- `WIFI PROBE` accepts all known 9462 IDs: 9DF0, A370, 02F0, 00A0, 00A4, 02A0, 02A4, 40A4, 42A4, 31DC (PCIe and CNVi forms, for example 00:14.3). If no ID matches, it prints the IDs checked and asks for the output of `WIFI SCAN`
+- `WIFI FIRMWARE` searches the USB root and common folders (`\`, `\EFI\HyNIX`, `\EFI\BOOT`) on every drive, prints each path it tries (`try ... found` / `not found`), states the file name it wants (`IWLWIFI.9462.UCODE`) and lists the result
+- `WINDRV`: every failure prints the reason, the value found and the UEFI status text. If the file is not in the current folder, WINDRV also searches the drive root, `\EFI\HyNIX` and `\EFI\BOOT` on every drive and names the paths it tried. Error code 71 was not reproduced in QEMU: `WINDRV WINTESTDRV.SYS` loads the test driver cleanly with the same build
+- Version numbers: HyNIX 1.2.1 and HyCORE 0.9.3
+
 ## 1.2.0 — Wi-Fi bring-up and wider Windows layer
 HyNIX 1.2.0 / HyCORE 0.9.2
 - Wi-Fi card bring-up for the Intel Wireless-AC 9462 (PCI 8086:9DF0): `WIFI PROBE` finds the card, enables memory space and bus mastering, maps BAR0, resets and powers it on, takes PCI ownership, and shows the registers, HW revision, MAC address and RF-kill state (Stage A)

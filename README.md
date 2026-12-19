@@ -5,12 +5,11 @@
 Built in C using [EDK II](https://github.com/tianocore/edk2).
 
 ```text
-+--------------------------------------+
-|  HyNIX                               |
-|  the HyperTract operating system     |
-+--------------------------------------+
-HyNIX 1.2.0 - the HyperTract operating system (formerly AIOS)
-HyCORE shell 0.9.2. Type HELP for commands. Press Tab to complete.
+====================================
+             Welcome to HyNIX
+====================================
+HyNIX 1.2.1 - the HyperTract operating system (formerly AIOS)
+HyCORE shell 0.9.3. Type HELP for commands. Press Tab to complete.
 
 HyCORE C:\> _
 ```
@@ -36,7 +35,7 @@ HyNIX is the overall operating system. HyCORE provides its command-line experien
 
 **In short: HyNIX is the OS. HyCORE is its shell. Both are part of the HyperTract ecosystem.**
 
-Current versions: **HyNIX 1.2.0**, **HyCORE 0.9.2**. `VER` shows both.
+Current versions: **HyNIX 1.2.1**, **HyCORE 0.9.3**. `VER` shows both.
 
 ## Features
 
@@ -80,12 +79,13 @@ Current versions: **HyNIX 1.2.0**, **HyCORE 0.9.2**. `VER` shows both.
 - Small C run-time for `msvcrt.dll`, `ucrtbase.dll`, `vcruntime140.dll` and API-set CRT names: printf, sprintf, snprintf, malloc, calloc, realloc, free, string and memory functions, exit and abort.
 - `CreateThread` runs the thread function at once and returns its exit code (one thread at a time). TLS works (`TlsAlloc`, `TlsGetValue`, `TlsSetValue`, `TlsFree`). A small TEB/PEB is placed on the GS base.
 - Small `user32.dll`/`gdi32.dll` set: MessageBoxA, RegisterClassA, CreateWindowExA, ShowWindow, GetMessageA, DispatchMessageA, DefWindowProcA, PostQuitMessage and paint calls.
-- `WINDRV <file.sys>` maps a 64-bit native driver image and resolves its imports against the first kernel shim functions.
+- `WINDRV <file.sys>` checks a 64-bit native driver image and its imports against the first kernel shim functions. On failure it prints the reason, the value found and the UEFI status text, and it searches the drive root and common folders when the file is not in the current folder.
 
 ### Wi-Fi (Intel Wireless-AC 9462)
 
-- `WIFI PROBE` finds the card on the PCI bus (8086:9DF0, also A370), enables memory space and bus mastering, maps BAR0, resets and powers it on, takes PCI ownership, and shows the registers, HW revision, MAC address and RF-kill state.
-- `WIFI FIRMWARE [file]` checks an Intel ucode file (default `IWLWIFI.9462.UCODE`): IWL magic, 88-byte header, API version and TLV sections.
+- `WIFI SCAN` lists every PCI device on the machine (address, vendor:device, subsystem, revision and class) and marks class 0x02 network controllers with `NETWORK`; known 9462 IDs get `[9462 ID]`. PCI access uses the UEFI PCI Root Bridge I/O protocol and walks every root bridge, bus, device and function, so both the PCIe and CNVi forms (for example 00:14.3) are found.
+- `WIFI PROBE` accepts all known 9462 IDs (9DF0, A370, 02F0, 00A0, 00A4, 02A0, 02A4, 40A4, 42A4, 31DC), enables memory space and bus mastering, maps BAR0, resets and powers the card on, takes PCI ownership, and shows the registers, HW revision, MAC address and RF-kill state.
+- `WIFI FIRMWARE [file]` checks an Intel ucode file (default `IWLWIFI.9462.UCODE`): IWL magic, 88-byte header, API version and TLV sections. It searches the USB root, `\EFI\HyNIX` and `\EFI\BOOT` on every drive, prints each path it tries and states clearly which file name it wants.
 - `WIFI` / `WIFI STATUS` show the last result.
 
 ### DOS emulator (`DOS`)
@@ -110,7 +110,7 @@ USB:\
 3. Copy the downloaded executable into the `BOOT` folder and rename it to `BOOTX64.EFI`.
 4. Boot your computer using the UEFI USB option.
 
-For USB tethering, copy `UsbRndis.efi`, `UsbCdcEcm.efi`, `UsbCdcNcm.efi` and `NetworkCommon.efi` into `EFI\HyNIX\` next to a second copy of `BOOTX64.EFI`. For the Wi-Fi firmware check, copy the firmware file (for example `iwlwifi-Qu-b0-jf-b0-77.ucode`) to the USB root as `IWLWIFI.9462.UCODE`.
+For USB tethering, copy `UsbRndis.efi`, `UsbCdcEcm.efi`, `UsbCdcNcm.efi` and `NetworkCommon.efi` into `EFI\HyNIX\` next to a second copy of `BOOTX64.EFI`. For the Wi-Fi firmware check, copy the firmware file (for example `iwlwifi-Qu-b0-jf-b0-77.ucode`) to the USB root (the folder with the `EFI` folder) and name it `IWLWIFI.9462.UCODE`.
 
 ### Running in QEMU
 
@@ -165,8 +165,8 @@ scripts\aios.bat
 | `VOL`, `DISKS` | List volumes and physical disks |
 | `RUN <prog>` | Launch an `.EFI` application |
 | `WINRUN <file.exe> [args]` | Run a 64-bit Windows program through the Windows layer |
-| `WINDRV <file.sys>` | Map a Windows driver (.SYS) image and check its imports (not started yet) |
-| `WIFI [PROBE\|STATUS\|FIRMWARE file]` | Intel Wireless-AC 9462: find, reset, power on, check a firmware file |
+| `WINDRV <file.sys>` | Check a Windows driver (.SYS) image and its imports (DriverEntry is not called yet) |
+| `WIFI [SCAN\|PROBE\|STATUS\|FIRMWARE file]` | Intel Wireless-AC 9462: list PCI devices, find, reset, power on, check a firmware file |
 | `GUI [1\|2] [nops2]` | Start the HyNIX GUI |
 | `OPEN <app> [url]`, `CLOSE [app\|all]`, `WINDOWS` | Open, close or list desktop windows |
 | `SCRIPT <file>` | Run commands from a text file (`.HYS`) |

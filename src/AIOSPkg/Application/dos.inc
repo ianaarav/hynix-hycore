@@ -1,6 +1,6 @@
 //
 // =====================================================================
-//  AIOS DOS emulator - UEFI host side (the DOS command).  This file is
+//  HyNIX DOS emulator - UEFI host side (the DOS command).  This file is
 //  #included from main.c.
 //
 //  DOS <image-or-#disk> [second] [/RO] [/A]
@@ -644,7 +644,7 @@ CmdDos(CHAR16 *Args)
   if (Any == 0) {
     Print(L"\r\nUsage: DOS <disk-image or #N> [second] [/RO] [/A]\r\n");
     Print(L"  #N = physical disk N as listed by DISKS (best for big images / real disks)\r\n");
-    Print(L"  Runs a real MS-DOS / FreeDOS disk image inside AIOS (a 286-class PC).\r\n");
+    Print(L"  Runs a real MS-DOS / FreeDOS disk image inside HyNIX (a 286-class PC).\r\n");
     Print(L"  Floppy-sized images become A:/B:, larger images become hard disk C:/D:.\r\n");
     Print(L"  /RO = never write to the images   /A = boot the floppy   F12 = leave\r\n");
     Print(L"  Make a RAW image from a VMware disk with:  qemu-img convert -O raw disk.vmdk disk.img\r\n\r\n");

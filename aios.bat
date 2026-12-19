@@ -1,63 +1,71 @@
 @echo off
 rem ============================================================
-rem  AIOS one-click build + boot  (save as C:\AIOS\aios.bat)
+rem  HyNIX one-click build + boot  (save as C:\AIOS\aios.bat)
 rem  Usage:  aios         build, stage and boot in QEMU
 rem          aios run     skip the build, just boot
 rem
 rem  If C:\AIOS\dos.img exists it is attached as a second disk, so
-rem  the AIOS command  DOS #1  can run it.
+rem  the HyNIX command  DOS #1  can run it.
 rem ============================================================
 
-set AIOS_ROOT=C:\AIOS
+set HYNIX_ROOT=C:\AIOS
 set VCVARS="C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvars64.bat"
 set QEMU_DIR=C:\Program Files\qemu
-set EFI_OUT=%AIOS_ROOT%\edk2\Build\AIOSPkg\DEBUG_VS2026\X64\AIOS.efi
-set HELLO_OUT=%AIOS_ROOT%\edk2\Build\AIOSPkg\DEBUG_VS2026\X64\HELLO.efi
-set BOOT_DIR=%AIOS_ROOT%\USB\EFI\BOOT
+set EFI_OUT=%HYNIX_ROOT%\edk2\Build\AIOSPkg\DEBUG_VS2026\X64\HyNIX.efi
+set HELLO_OUT=%HYNIX_ROOT%\edk2\Build\AIOSPkg\DEBUG_VS2026\X64\HELLO.efi
+set BOOT_DIR=%HYNIX_ROOT%\USB\EFI\BOOT
+set HYNIX_DIR=%HYNIX_ROOT%\USB\EFI\HyNIX
 
 if /I "%1"=="run" goto :boot
 
 rem ---------- Build ----------
 call %VCVARS% >nul
 if errorlevel 1 (
-    echo [AIOS] Could not initialise the Visual Studio environment.
+    echo [HyNIX] Could not initialise the Visual Studio environment.
     pause & exit /b 1
 )
 
-cd /d %AIOS_ROOT%\edk2
-call edksetup.bat >nul 2>&1
-set PACKAGES_PATH=%AIOS_ROOT%\src
+cd /d %HYNIX_ROOT%\edk2
+call edksetup.bat Reconfig >nul 2>&1
+set PACKAGES_PATH=%HYNIX_ROOT%\src
 
-echo [AIOS] Building...
+echo [HyNIX] Building...
 call build -p AIOSPkg\AIOSPkg.dsc -a X64 -t VS2026 -b DEBUG
 if errorlevel 1 (
     echo.
-    echo [AIOS] BUILD FAILED - scroll up for the error.
+    echo [HyNIX] BUILD FAILED - scroll up for the error.
     pause & exit /b 1
 )
 
 rem ---------- Stage ----------
 if not exist "%BOOT_DIR%" mkdir "%BOOT_DIR%"
+if not exist "%HYNIX_DIR%" mkdir "%HYNIX_DIR%"
 copy /Y "%EFI_OUT%" "%BOOT_DIR%\BOOTX64.EFI" >nul
 if errorlevel 1 (
-    echo [AIOS] Could not copy %EFI_OUT%
+    echo [HyNIX] Could not copy %EFI_OUT%
     pause & exit /b 1
 )
-if exist "%HELLO_OUT%" copy /Y "%HELLO_OUT%" "%AIOS_ROOT%\USB\HELLO.EFI" >nul
-echo [AIOS] Staged BOOTX64.EFI
+copy /Y "%EFI_OUT%" "%HYNIX_DIR%\BOOTX64.EFI" >nul
+if exist "%HELLO_OUT%" copy /Y "%HELLO_OUT%" "%HYNIX_ROOT%\USB\HELLO.EFI" >nul
+rem USB tethering drivers (RNDIS, CDC-ECM, CDC-NCM) next to HyNIX.efi
+set DRV_OUT=%HYNIX_ROOT%\edk2\Build\AIOSPkg\DEBUG_VS2026\X64
+for %%D in (UsbRndis.efi UsbCdcEcm.efi UsbCdcNcm.efi NetworkCommon.efi) do (
+    if exist "%DRV_OUT%\%%D" copy /Y "%DRV_OUT%\%%D" "%HYNIX_DIR%\%%D" >nul
+)
+echo [HyNIX] Staged BOOTX64.EFI in EFI\BOOT and EFI\HyNIX
 
 :boot
 rem ---------- Boot ----------
-if not exist "%AIOS_ROOT%\OVMF_VARS.fd" copy "%QEMU_DIR%\share\edk2-i386-vars.fd" "%AIOS_ROOT%\OVMF_VARS.fd" >nul
+if not exist "%HYNIX_ROOT%\OVMF_VARS.fd" copy "%QEMU_DIR%\share\edk2-i386-vars.fd" "%HYNIX_ROOT%\OVMF_VARS.fd" >nul
 
 set "DOSDISK="
-if exist "%AIOS_ROOT%\dos.img" set "DOSDISK=-drive format=raw,file=%AIOS_ROOT%\dos.img"
+if exist "%HYNIX_ROOT%\dos.img" set "DOSDISK=-drive format=raw,file=%HYNIX_ROOT%\dos.img"
 
-echo [AIOS] Booting in QEMU...
+echo [HyNIX] Booting in QEMU...
 "%QEMU_DIR%\qemu-system-x86_64.exe" ^
-  -machine q35 -m 512M ^
+  -machine q35 -m 1024M ^
   -drive if=pflash,format=raw,readonly=on,file="%QEMU_DIR%\share\edk2-x86_64-code.fd" ^
-  -drive if=pflash,format=raw,file="%AIOS_ROOT%\OVMF_VARS.fd" ^
-  -drive format=raw,file=fat:rw:"%AIOS_ROOT%\USB" ^
+  -drive if=pflash,format=raw,file="%HYNIX_ROOT%\OVMF_VARS.fd" ^
+  -drive format=raw,file=fat:rw:"%HYNIX_ROOT%\USB" ^
   %DOSDISK% ^
-  -net none
+  -netdev user,id=n0 -device e1000,netdev=n0

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200" width="640" height="200">
+  <!-- HyNIX logo: a ring with an open gap and a stylised H, plus the wordmark. -->
+  <rect width="640" height="200" fill="#000000"/>
+  <g transform="translate(100,100)">
+    <circle cx="0" cy="0" r="62" fill="none" stroke="#2FD3C0" stroke-width="10"
+            stroke-dasharray="330 60" stroke-linecap="round" transform="rotate(-55)"/>
+    <rect x="-30" y="-34" width="10" height="68" rx="3" fill="#EAEFF7"/>
+    <rect x="20" y="-34" width="10" height="68" rx="3" fill="#EAEFF7"/>
+    <path d="M-20 -6 L20 -6 L20 6 L-20 6 Z" fill="#2FD3C0"/>
+    <circle cx="0" cy="0" r="6" fill="#000000"/>
+  </g>
+  <text x="200" y="122" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif"
+        font-size="86" font-weight="700" letter-spacing="2" fill="#EAEFF7">HyNIX</text>
+  <text x="204" y="158" font-family="DejaVu Sans, Segoe UI, Arial, sans-serif"
+        font-size="17" letter-spacing="5" fill="#6F86A8">HYPERTRACT OPERATING SYSTEM</text>
+</svg>
