@@ -5,9 +5,10 @@
 Built in C using [EDK II](https://github.com/tianocore/edk2).
 
 ```text
-====================================
-             Welcome to HyNIX
-====================================
++--------------------------------------+
+|  HyNIX                               |
+|  the HyperTract operating system     |
++--------------------------------------+
 HyNIX 1.2.1 - the HyperTract operating system (formerly AIOS)
 HyCORE shell 0.9.3. Type HELP for commands. Press Tab to complete.
 
