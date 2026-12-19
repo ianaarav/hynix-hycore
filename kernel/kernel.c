@@ -1,5 +1,5 @@
 /*
- * AIOS 0.4.0 - a modern take on MS-DOS.
+ * HyNIX 0.4.0 - a modern take on MS-DOS.
  * Bare-metal x86_64 kernel booted by Limine (works on legacy BIOS).
  *
  * Everything here talks to the hardware directly:
@@ -1021,7 +1021,7 @@ static void cmd_cls(char *args)
 static void cmd_ver(char *args)
 {
     (void)args;
-    kprintf("AIOS version %s (BIOS kernel)\n", AIOS_VERSION);
+    kprintf("HyNIX version %s (BIOS kernel)\n", AIOS_VERSION);
 }
 
 static void cmd_about(char *args)
@@ -1307,9 +1307,9 @@ static const command_t commands[] = {
     { "CLEAR",    cmd_cls,      "CLEAR, CLS, CLR",   "Clear the screen"              },
     { "CLS",      cmd_cls,      NULL,                NULL                            },
     { "CLR",      cmd_cls,      NULL,                NULL                            },
-    { "VER",      cmd_ver,      "VER, VERSION",      "Show the AIOS version"         },
+    { "VER",      cmd_ver,      "VER, VERSION",      "Show the HyNIX version"         },
     { "VERSION",  cmd_ver,      NULL,                NULL                            },
-    { "ABOUT",    cmd_about,    "ABOUT",             "About AIOS"                    },
+    { "ABOUT",    cmd_about,    "ABOUT",             "About HyNIX"                    },
     { "ECHO",     cmd_echo,     "ECHO <text>",       "Print a message"               },
     { "TIME",     cmd_time,     "TIME",              "Show the system time"          },
     { "DATE",     cmd_date,     "DATE",              "Show the system date"          },
@@ -1333,7 +1333,7 @@ static const command_t commands[] = {
 static void cmd_help(char *args)
 {
     (void)args;
-    kprintf("\nAvailable AIOS commands:\n");
+    kprintf("\nAvailable HyNIX commands:\n");
     for (size_t i = 0; i < COMMAND_COUNT; i++) {
         if (commands[i].usage) {
             kprintf("  %-20s %s\n", commands[i].usage, commands[i].help);
@@ -1530,7 +1530,7 @@ static void print_prompt(void)
 
     con_putc('\n');
     con_set_color(10, cur_bg);
-    con_write("AIOS ");
+    con_write("HyNIX ");
     con_set_color(14, cur_bg);
     con_write(shown);
     con_set_color(10, cur_bg);
@@ -1547,7 +1547,7 @@ static void print_banner(void)
     kprintf("           Welcome to AIOS\n");
     kprintf("====================================\n");
     con_set_color(7, bg);
-    kprintf("AIOS shell version %s\n", AIOS_VERSION);
+    kprintf("HyNIX shell version %s\n", AIOS_VERSION);
     kprintf("Type HELP to see available commands.\n");
 
     if (!ramdisk) {

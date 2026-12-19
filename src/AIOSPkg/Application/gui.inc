@@ -1,10 +1,10 @@
 //
 // =====================================================================
-//  AIOS desktop (GUI).  This file is #included from main.c.
+//  HyNIX desktop (GUI).  This file is #included from main.c.
 //
 //  Everything is drawn into a back buffer and sent to the screen with
 //  the UEFI Graphics Output Protocol (GOP).  The Terminal window runs
-//  the real AIOS shell: while the desktop is open, the shell's console
+//  the real HyNIX shell: while the desktop is open, the shell's console
 //  output is redirected into a character grid that the window draws.
 //
 //  Keys:  F1 = start menu   F10 = back to the text shell
@@ -265,7 +265,7 @@ STATIC UINTN                            gSbCount = 0;
 STATIC UINTN                            gSbOff = 0;
 
 STATIC CONST CHAR16  *gMenuItems[6] = {
-  L"Terminal", L"Files", L"Notepad", L"System Info", L"About AIOS", L"Exit to shell"
+  L"Terminal", L"Files", L"Notepad", L"System Info", L"About HyNIX", L"Exit to shell"
 };
 
 STATIC VOID  GuiPump(VOID);
@@ -960,7 +960,7 @@ WinTitle(INT32 Slot, CHAR16 *Tmp, UINTN TmpBytes)
     case W_SYSINFO:
       return L"System Info";
     case W_ABOUT:
-      return L"About AIOS";
+      return L"About HyNIX";
     case W_NOTE:
       N = (NOTEDATA *)gWins[Slot].Data;
       UnicodeSPrint(Tmp, TmpBytes, L"Notepad - %c:%s%s", DriveLetter(N->Vol), N->Path, N->Dirty ? L" *" : L"");
@@ -2016,7 +2016,7 @@ DrawSysInfo(CONST RECT *C)
   Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_FACE);
   GuiMemTotals(&Free, &Total);
 
-  DrawText(X, TextY(Y), L"AIOS " AIOS_VERSION, C_NAVY);
+  DrawText(X, TextY(Y), L"HyNIX " AIOS_VERSION, C_NAVY);
   Y += gCH + 2 * gS;
 
   UnicodeSPrint(T, sizeof(T), L"Firmware:  %s", gST->FirmwareVendor);
@@ -2061,7 +2061,7 @@ DrawAbout(CONST RECT *C)
   INT32  X = C->X0 + 8 * gS;
 
   Fill(C->X0, C->Y0, C->X1 - C->X0, C->Y1 - C->Y0, C_FACE);
-  DrawText(X, TextY(Y), L"AIOS " AIOS_VERSION, C_NAVY);
+  DrawText(X, TextY(Y), L"HyNIX " AIOS_VERSION, C_NAVY);
   Y += gCH * 2;
   DrawText(X, TextY(Y), L"A modern take on MS-DOS.", C_BLACK);
   Y += gCH;
@@ -2175,7 +2175,7 @@ DrawTaskbar(VOID)
   ClipTo(0, Y, gSW, gSH);
   Bevel(0, Y, gSW, gTB, TRUE);
 
-  Button(2 * gS, Y + 2 * gS, 8 * gCW, gTB - 4 * gS, L"AIOS", gMenuOpen);
+  Button(2 * gS, Y + 2 * gS, 8 * gCW, gTB - 4 * gS, L"HyNIX", gMenuOpen);
 
   X = 8 * gCW + 6 * gS;
   for (I = 0; I < gWinCount; I++) {
@@ -2360,7 +2360,7 @@ GuiCompose(VOID)
   Fill(0, 0, gSW, gSH, C_DESK);
   DrawDesktopIcons();
   ClipTo(0, 0, gSW, gSH);
-  DrawText(gSW - 14 * gCW, gSH - gTB - 2 * gCH, L"AIOS " AIOS_VERSION, 0x40A0A0);
+  DrawText(gSW - 14 * gCW, gSH - gTB - 2 * gCH, L"HyNIX " AIOS_VERSION, 0x40A0A0);
 
   for (I = 0; I < gWinCount; I++) {
     Slot = gOrder[I];
@@ -2547,7 +2547,7 @@ GuiRender(VOID)
 //
 //
 // Firmware often has no mouse driver at all (QEMU/OVMF is one example),
-// so AIOS also talks to the PS/2 mouse hardware directly through the
+// so HyNIX also talks to the PS/2 mouse hardware directly through the
 // keyboard controller (ports 60h/64h). This works in QEMU, VMware and
 // on laptops with a PS/2 touchpad.
 //

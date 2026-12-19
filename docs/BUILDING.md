@@ -1,4 +1,4 @@
-# Building AIOS on Windows
+# Building HyNIX on Windows
 
 ## 1. Install the tools
 
